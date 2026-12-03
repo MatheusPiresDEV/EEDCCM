@@ -929,6 +929,24 @@ header {
   font-size: 0.88rem;
 }
 
+.banda-card-tools { display: flex; align-items: flex-start; gap: 12px; }
+.banda-historico-toggle { display: grid; width: 36px; height: 36px; place-items: center; border: 1px solid var(--line); border-radius: 11px; background: rgba(255,255,255,.035); color: #d7c6a5; font-size: 1rem; transition: border-color .2s ease, background .2s ease, transform .2s ease; }
+.banda-historico-toggle:hover { transform: translateY(-2px); border-color: rgba(251,191,36,.55); background: rgba(251,191,36,.1); }
+.banda-historico { margin: -4px 0 18px; padding: 14px 16px; border: 1px solid rgba(193,154,91,.25); border-radius: 13px; background: rgba(20,18,15,.74); }
+.banda-historico[hidden] { display: none; }
+.banda-historico h4 { margin: 0 0 9px; color: #f3e7d2; font-family: 'Space Grotesk',sans-serif; font-size: .9rem; }
+.banda-historico ul { display: grid; gap: 8px; max-height: 230px; margin: 0; padding: 0; overflow-y: auto; list-style: none; }
+.banda-historico li { display: grid; grid-template-columns: minmax(125px,auto) minmax(0,1fr); gap: 10px; padding-bottom: 8px; border-bottom: 1px solid rgba(255,255,255,.07); color: var(--text); font-size: .78rem; line-height: 1.45; }
+.banda-historico li:last-child { padding-bottom: 0; border-bottom: 0; }
+.banda-historico time { color: #c9a96f; font-variant-numeric: tabular-nums; }
+.banda-historico > p { margin: 0; color: var(--muted); font-size: .8rem; }
+.banda-musica-geral { display: flex; max-width: 100%; flex-wrap: wrap; align-items: center; gap: 4px 7px; margin-top: 10px; padding: 8px 11px; border: 1px solid rgba(251,191,36,.26); border-radius: 11px; background: linear-gradient(100deg,rgba(251,191,36,.09),rgba(255,255,255,.025)); color: var(--muted); font-size: .78rem; text-align: left; transition: border-color .2s ease, background .2s ease, transform .2s ease; }
+.banda-musica-geral:hover { transform: translateY(-1px); border-color: rgba(251,191,36,.55); background: rgba(251,191,36,.11); }
+.banda-musica-geral strong { color: #f5d58c; }
+.banda-musica-geral-editar { margin-left: auto; color: #fcd34d; font-size: .95rem; }
+.banda-musica-geral-modal { width: min(480px, calc(100vw - 32px)); }
+.banda-musica-geral-modal .secao-subtitulo { margin: -8px 0 16px; }
+.banda-musica-geral-modal .form-acoes { margin-top: 16px; }
 .banda-media {
   color: #86efac;
   font-family: 'Space Grotesk', sans-serif;
@@ -967,6 +985,11 @@ header {
   color: var(--text);
 }
 
+.barra-album-acoes { display: inline-flex; flex: 0 0 auto; align-items: center; gap: 8px; }
+.banda-album-favorito { display: grid; width: 30px; height: 30px; place-items: center; border: 1px solid transparent; border-radius: 9px; background: transparent; color: #8d877d; font-size: 1.15rem; line-height: 1; transition: color .18s ease, border-color .18s ease, background .18s ease, transform .18s ease; }
+.banda-album-favorito:hover, .banda-album-favorito.ativo { transform: scale(1.06); border-color: rgba(251,191,36,.35); background: rgba(251,191,36,.08); color: #fbbf24; }
+.banda-album-favorito:disabled { cursor: wait; opacity: .6; }
+.barra-album-favorito { margin: -5px; padding: 7px; border: 1px solid rgba(251,191,36,.34); border-radius: 12px; background: linear-gradient(100deg,rgba(251,191,36,.07),transparent 75%); box-shadow: 0 0 18px rgba(251,191,36,.07); }
 .barra-album-trilho {
   height: 9px;
   overflow: hidden;
@@ -982,6 +1005,9 @@ header {
   transition: width 0.5s ease;
 }
 
+.barra-album-favorito .barra-album-trilho { background: rgba(251,191,36,.12); }
+.barra-album-favorito .barra-album-trilho span { background: linear-gradient(90deg,#d97706,#fbbf24,#fde68a); box-shadow: 0 0 10px rgba(251,191,36,.35); }
+.banda-musica-destaque { margin: 7px 0 0; color: #f5d58c; font-size: .78rem; line-height: 1.4; overflow-wrap: anywhere; }
 .cards-stats {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
@@ -3507,6 +3533,11 @@ iframe {
   background: linear-gradient(135deg, #663b36, #472c29);
 }
 
+#toast.aviso {
+  background: linear-gradient(135deg, #72531c, #49391e);
+  border-color: rgba(251, 191, 36, .35);
+}
+
 @media (max-width: 900px) {
   .grid-graficos {
     grid-template-columns: minmax(0, 1fr);
@@ -4170,8 +4201,18 @@ body.garagem-trip-running #main-header { top: 66px; }
 .garagem-trip-route-button { justify-self: start; }
 .garagem-trip-route-status { min-height: 1.2em; margin: 0; font-size: .8rem; }
 .garagem-trip-plan-output { display: grid; gap: 10px; min-width: 0; }
+.garagem-trip-plan-actions { display: flex; justify-content: flex-start; }
+.garagem-trip-plan-actions[hidden] { display: none; }
+.garagem-trip-plan-actions button { min-height: 44px; border: 1px solid rgba(52, 211, 153, .38); box-shadow: 0 8px 24px rgba(16, 185, 129, .12); }
+.garagem-manual-plan-summary { display: grid; gap: 5px; padding: 13px 15px; border: 1px solid rgba(52, 211, 153, .35); border-radius: 12px; background: rgba(16, 185, 129, .09); color: var(--muted); font-size: .84rem; }
+.garagem-manual-plan-summary strong { color: #a7f3d0; }
+.garagem-manual-plan-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(145px, 1fr)); gap: 9px; margin-top: 5px; }
+.garagem-manual-plan-fields .grupo-campo { min-width: 0; margin: 0; }
+.garagem-manual-plan-fields input { min-width: 0; width: 100%; }
+.garagem-manual-plan-summary[hidden] { display: none; }
 .garagem-trip-plan-result { display: grid; gap: 6px; padding: 14px 16px; border: 1px solid var(--line); border-radius: 13px; background: rgba(255, 255, 255, .035); color: var(--muted); font-size: .85rem; }
 .garagem-trip-plan-result strong { color: #86efac; font-size: .98rem; }
+.garagem-trip-plan-result .garagem-trip-refuels { color: #bfdbfe; }
 .garagem-trip-plan-result small { color: var(--muted); }
 .garagem-trip-plan-result.garagem-trip-plan-alerta { border-color: rgba(251, 191, 36, .4); background: rgba(120, 53, 15, .16); }
 .garagem-trip-plan-result.garagem-trip-plan-alerta strong { color: #fcd34d; }
@@ -4211,6 +4252,7 @@ body.garagem-trip-running #main-header { top: 66px; }
 .garagem-stat-autonomia { overflow: hidden; border-color: rgba(96, 165, 250, .4); background: linear-gradient(135deg, #123c54, #176b68 55%, #3b586e); color: #f8fafc; }
 .garagem-stat-autonomia > span, .garagem-stat-autonomia small { color: rgba(248, 250, 252, .78); }
 .garagem-autonomia-tendencia { display: inline-flex; align-items: center; gap: 5px; font-size: .82rem; font-weight: 700; }
+.garagem-stat-autonomia #garagem-autonomia-reserva { display: block; margin-top: 3px; color: rgba(248, 250, 252, .94); font-weight: 700; line-height: 1.45; }
 .garagem-autonomia-tendencia.tendencia-alta { color: #86efac; }
 .garagem-autonomia-tendencia.tendencia-baixa { color: #fca5a5; }
 .garagem-tanque-card { display: grid; grid-template-columns: minmax(0, 1fr) minmax(210px, .7fr); align-items: center; gap: 16px 28px; padding: clamp(18px, 3vw, 28px); border: 1px solid rgba(125, 211, 252, .25); border-radius: 20px; background: radial-gradient(ellipse at 82% 10%, rgba(34, 211, 238, .14), transparent 40%), linear-gradient(135deg, #101c2a, #172b3b 55%, #10262c); color: #ecfeff; box-shadow: var(--shadow); }
@@ -4221,6 +4263,9 @@ body.garagem-trip-running #main-header { top: 66px; }
 .garagem-tanque-barras { display: flex; gap: 7px; width: min(100%, 410px); }
 .garagem-tanque-barra { flex: 1; height: 15px; overflow: hidden; border: 1px solid rgba(148, 163, 184, .24); border-radius: 5px; background: rgba(15, 23, 42, .78); }
 .garagem-tanque-barra i { display: block; width: 0; height: 100%; border-radius: inherit; background: linear-gradient(90deg, #34d399, #a3e635); box-shadow: 0 0 12px rgba(52, 211, 153, .35); transition: width 1s cubic-bezier(.22, 1, .36, 1); }
+.garagem-tanque-barra.reserva-piscando { border-color: rgba(248, 113, 113, .9); background: rgba(127, 29, 29, .45); animation: garagem-reserva-risco-piscar 1.2s ease-in-out infinite; }
+.garagem-tanque-barra.reserva-piscando i { background: linear-gradient(90deg, #ef4444, #fca5a5); box-shadow: 0 0 12px rgba(248, 113, 113, .75); }
+@keyframes garagem-reserva-risco-piscar { 50% { opacity: .28; } }
 .garagem-tanque-card p { margin: 10px 0 0; color: rgba(236, 254, 255, .76); font-size: .88rem; }
 .garagem-tanque-alerta { display: grid; gap: 5px; min-height: 78px; align-content: center; padding: 13px 15px; border: 1px solid rgba(248, 113, 113, .32); border-radius: 14px; background: rgba(127, 29, 29, .18); color: #fecaca; }
 .garagem-tanque-alerta:empty { display: none; }
@@ -4475,5 +4520,17 @@ body.garagem-trip-running #main-header { top: 66px; }
   .leitura-progress-track span,
   .leitura-tab {
     transition-duration: .01ms;
+  }
+}
+
+@media (max-width: 520px) {
+  .banda-historico li { grid-template-columns: minmax(0,1fr); gap: 3px; }
+  .banda-card-tools { gap: 8px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .garagem-tanque-barra.reserva-piscando,
+  .garagem-tanque-alerta.ativo {
+    animation: none;
   }
 }

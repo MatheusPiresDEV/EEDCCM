@@ -359,7 +359,7 @@
                     <article class="garagem-stat garagem-stat-odometro"><span>Odômetro geral</span><strong id="garagem-odo-valor">— km</strong><form id="garagem-odo-form"><label class="sr-only" for="garagem-odo-input">Odômetro atual</label><input id="garagem-odo-input" type="number" min="0" step="0.1" placeholder="Atualizar km" required><button class="btn-secundario btn-sm" type="submit">Salvar</button></form><small id="garagem-odo-atualizacao">Última atualização: —</small></article>
                     <article class="garagem-stat"><span>Próxima troca de óleo</span><strong id="garagem-oleo-restante">— km</strong><small id="garagem-oleo-alerta">restantes</small></article>
                     <article class="garagem-stat garagem-stat-consumo"><span>Km por Litro</span><strong id="garagem-media-consumo">— km/L</strong><small id="garagem-media-consumo-nota">Aguardando abastecimentos válidos</small></article>
-                    <article class="garagem-stat garagem-stat-autonomia"><span>Autonomia Atual</span><strong id="garagem-autonomia-atual">— km</strong><small id="garagem-autonomia-tendencia" aria-live="polite">Aguardando abastecimentos</small></article>
+                    <article class="garagem-stat garagem-stat-autonomia"><span>Autonomia Atual</span><strong id="garagem-autonomia-atual">— km</strong><small id="garagem-autonomia-tendencia" aria-live="polite">Aguardando abastecimentos</small><small id="garagem-autonomia-reserva">Até a reserva: — km · Total com margem: — km</small></article>
                     <article class="garagem-stat"><span>Total rodado</span><strong id="garagem-total-rodado">— km</strong><div class="garagem-stat-filters"><label class="sr-only" for="garagem-filtro-mes">Mês</label><select id="garagem-filtro-mes"><option value="">Todos os meses</option></select><label class="sr-only" for="garagem-filtro-ano">Ano</label><select id="garagem-filtro-ano"><option value="">Todos os anos</option></select></div></article>
                     <article class="garagem-stat"><span>Gastos totais</span><strong id="garagem-total-gasto">R$ 0,00</strong><small>peças + combustível</small></article>
                 </div>
@@ -395,8 +395,8 @@
                         <span class="garagem-tanque-kicker">Painel digital simulado</span>
                         <h3 id="garagem-tanque-titulo">Nível do tanque · Lander 250</h3>
                         <strong id="garagem-tanque-litros">— L / 13,6 L</strong>
-                        <div id="garagem-tanque-barras" class="garagem-tanque-barras" role="progressbar" aria-label="Nível útil do tanque, representado em cinco barras" aria-valuemin="0" aria-valuemax="13.6" aria-valuenow="0">
-                            <span class="garagem-tanque-barra"><i></i></span><span class="garagem-tanque-barra"><i></i></span><span class="garagem-tanque-barra"><i></i></span><span class="garagem-tanque-barra"><i></i></span><span class="garagem-tanque-barra"><i></i></span>
+                        <div id="garagem-tanque-barras" class="garagem-tanque-barras" role="progressbar" aria-label="Nível total do tanque, representado em seis barras" aria-valuemin="0" aria-valuemax="13.6" aria-valuenow="0">
+                            <span class="garagem-tanque-barra"><i></i></span><span class="garagem-tanque-barra"><i></i></span><span class="garagem-tanque-barra"><i></i></span><span class="garagem-tanque-barra"><i></i></span><span class="garagem-tanque-barra"><i></i></span><span class="garagem-tanque-barra"><i></i></span>
                         </div>
                         <p id="garagem-tanque-autonomia">Autonomia estimada: — km</p>
                     </div>
@@ -443,7 +443,7 @@
                     <div class="garagem-trip-planner-layout">
                         <div class="garagem-trip-route-inputs">
                             <div class="garagem-trip-route-pair">
-                                <div class="grupo-campo"><label for="garagem-trip-origin">Local de Saída</label><input id="garagem-trip-origin" type="text" placeholder="Rua, cidade, estado"></div>
+                                <div class="grupo-campo"><label for="garagem-trip-origin">Local de Saída</label><input id="garagem-trip-origin" type="text" value="Rua Pasteur, Colombo, Paraná" placeholder="Rua, cidade, estado"></div>
                                 <div class="grupo-campo"><label for="garagem-trip-destination">Local de Chegada</label><input id="garagem-trip-destination" type="text" placeholder="Rua, cidade, estado"></div>
                             </div>
                             <label class="garagem-checkbox"><input type="checkbox" id="garagem-trip-roundtrip"> Incluir volta (Ida e Volta)</label>
@@ -454,6 +454,9 @@
                         <div class="garagem-trip-plan-output">
                             <div id="garagem-trip-plan-result" class="garagem-trip-plan-result" aria-live="polite">Informe a rota ou a distância para calcular combustível e custo.</div>
                             <div id="garagem-trip-oil-status" class="garagem-trip-oil-status" aria-live="polite">A verificação do óleo será exibida quando informar a distância.</div>
+                            <div id="garagem-trip-plan-actions" class="garagem-trip-plan-actions" hidden>
+                                <button type="button" class="btn-sucesso" id="garagem-trip-add-planned">✨ Deseja adicionar esta viagem?</button>
+                            </div>
                         </div>
                     </div>
                 </section>
@@ -494,6 +497,14 @@
                 <div class="garagem-modal-head"><span>Registro manual</span><button type="button" class="garagem-modal-close" data-garagem-modal-close aria-label="Fechar modal">×</button></div>
                 <form id="garagem-manual-form" class="card-formulario">
                     <h3 id="garagem-manual-title">Registrar viagem manual</h3>
+                    <div id="garagem-manual-planejamento-resumo" class="garagem-manual-plan-summary" aria-live="polite" hidden>
+                        <strong>Viagem planejada pronta para registrar</strong>
+                        <div class="garagem-manual-plan-fields">
+                            <div class="grupo-campo"><label for="garagem-manual-plan-distance">Distância total</label><input id="garagem-manual-plan-distance" type="text" readonly></div>
+                            <div class="grupo-campo"><label for="garagem-manual-plan-liters">Combustível estimado</label><input id="garagem-manual-plan-liters" type="text" readonly></div>
+                            <div class="grupo-campo"><label for="garagem-manual-plan-cost">Custo estimado</label><input id="garagem-manual-plan-cost" type="text" readonly></div>
+                        </div>
+                    </div>
                     <div class="grupo-campo"><label for="garagem-manual-origem">Origem</label><input id="garagem-manual-origem" required><small class="garagem-hint">Ex.: Rua Pasteur, Colombo, PR.</small></div>
                     <div class="grupo-campo"><label for="garagem-manual-paradas">Paradas (uma por linha, opcional)</label><textarea id="garagem-manual-paradas" rows="2"></textarea></div>
                     <div class="grupo-campo"><label for="garagem-manual-destino">Destino</label><input id="garagem-manual-destino" required><small class="garagem-hint">Ex.: Rua Pasteur, Colombo, PR.</small></div>
@@ -1415,6 +1426,34 @@
         </section>
 
     </main>
+
+    <dialog id="banda-musica-geral-modal" class="garagem-modal banda-musica-geral-modal" aria-labelledby="banda-musica-geral-title">
+        <div class="garagem-modal-head"><span>Favorita da banda</span><button type="button" class="garagem-modal-close" data-banda-musica-geral-close aria-label="Fechar modal">×</button></div>
+        <form id="banda-musica-geral-form" class="card-formulario">
+            <h3 id="banda-musica-geral-title">Música favorita geral da banda</h3>
+            <p id="banda-musica-geral-band-label" class="secao-subtitulo"></p>
+            <div class="grupo-campo">
+                <label for="banda-musica-geral-rapida">Seleção rápida · músicas cadastradas</label>
+                <select id="banda-musica-geral-rapida">
+                    <option value="">Escolha uma música e seu álbum</option>
+                </select>
+            </div>
+            <div class="grupo-campo">
+                <label for="banda-musica-geral-nome">Nome da música</label>
+                <input id="banda-musica-geral-nome" type="text" maxlength="160" required>
+            </div>
+            <div class="grupo-campo">
+                <label for="banda-musica-geral-album">Álbum</label>
+                <input id="banda-musica-geral-album" type="text" list="banda-musica-geral-albuns" maxlength="160" required placeholder="Selecione ou digite o nome do álbum">
+                <datalist id="banda-musica-geral-albuns"></datalist>
+            </div>
+            <div class="form-acoes">
+                <button type="submit" class="btn-sucesso" id="banda-musica-geral-salvar">Salvar música favorita</button>
+                <button type="button" class="btn-secundario" data-banda-musica-geral-close>Cancelar</button>
+            </div>
+            <p id="banda-musica-geral-status" class="garagem-hint" aria-live="polite"></p>
+        </form>
+    </dialog>
 
     <div id="modal-novo-album-inteligente" class="modal-overlay escondido" role="dialog" aria-modal="true" aria-labelledby="modal-novo-album-titulo">
         <div class="modal-conteudo modal-reaudicao-conteudo">

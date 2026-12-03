@@ -115,6 +115,33 @@ service cloud.firestore {
           ]));
       allow delete: if isAdmin()
         && resource.data.email != 'matheusgustavodasilvapires@gmail.com';
+
+      match /favoritos_bandas/{bandaId} {
+        allow read: if signedIn() && request.auth.uid == userId;
+        allow create: if signedIn()
+          && request.auth.uid == userId
+          && request.resource.data.userId == userId
+          && request.resource.data.favoritos is list
+          && request.resource.data.favoritos.size() <= 2;
+        allow update: if signedIn()
+          && request.auth.uid == userId
+          && resource.data.userId == userId
+          && request.resource.data.userId == userId
+          && request.resource.data.favoritos is list
+          && request.resource.data.favoritos.size() <= 2;
+        allow delete: if false;
+      }
+
+      match /historico_favoritos_bandas/{eventoId} {
+        allow read: if signedIn() && request.auth.uid == userId;
+        allow create: if signedIn()
+          && request.auth.uid == userId
+          && request.resource.data.userId == userId
+          && request.resource.data.banda is string
+          && request.resource.data.album is string
+          && request.resource.data.tipo in ['album', 'musica', 'musica_banda'];
+        allow update, delete: if false;
+      }
     }
   }
 }

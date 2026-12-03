@@ -945,6 +945,9 @@ const OBRAS_POR_PAGINA = 12;
 let imagemBase64Temp = "";
 let todosOsAlbuns = [];
 let albunsFiltrados = [];
+let historicoFavoritosBandas = [];
+let bandasDadosAtuais = new Map();
+let musicasRapidasBandaAtual = [];
 let paginaAtual = 1;
 let top5ListaCompleta = [];
 let top5Unsubscribe = null;
@@ -4205,6 +4208,295 @@ window.removerLinhaFaixa = function(botao) {
   atualizarNotaParcialAlbum();
 };
 
+function criarIdDocumentoFavoritosBanda(banda) {
+  const chave = normalizarTexto(banda) || String(banda || 'banda').toLowerCase().trim();
+  let hash = 0;
+  for (let indice = 0; indice < chave.length; indice += 1) {
+    hash = (Math.imul(hash, 31) + chave.charCodeAt(indice)) | 0;
+  }
+  const slug = chave.replace(/\s+/g, '_').replace(/[^\p{L}\p{N}_-]/gu, '').slice(0, 80) || 'banda';
+  return `${slug}_${(hash >>> 0).toString(36)}`;
+}
+
+async function registrarHistoricoMudancaMusicaFavorita({ banda, album, anterior, atual }) {
+  const musicaAnterior = String(anterior || '').trim();
+  const musicaAtual = String(atual || '').trim();
+  if (!usuarioAtual || !banda || !album || musicaAnterior === musicaAtual) return;
+  const acao = !musicaAnterior ? 'marcada' : !musicaAtual ? 'removida' : 'alterada';
+  await addDoc(collection(db, 'usuarios', usuarioAtual.uid, 'historico_favoritos_bandas'), {
+    userId: usuarioAtual.uid,
+    banda,
+    album,
+    tipo: 'musica',
+    acao,
+    musicaAnterior,
+    musicaAtual,
+    dataLocal: new Date().toISOString(),
+    criadoEm: serverTimestamp()
+  });
+}
+
+async function salvarFavoritoAlbumBanda(banda, album, favoritoAtual) {
+  if (!usuarioAtual) throw new Error('sessao-expirada');
+  const uid = usuarioAtual.uid;
+  const referencia = doc(db, 'usuarios', uid, 'favoritos_bandas', criarIdDocumentoFavoritosBanda(banda));
+  const referenciaLog = doc(collection(db, 'usuarios', uid, 'historico_favoritos_bandas'));
+  const chaveAlbum = normalizarTexto(album);
+  const dataLocal = new Date().toISOString();
+
+  return runTransaction(db, async (transacao) => {
+    const snapshot = await transacao.get(referencia);
+    const dados = snapshot.exists() ? snapshot.data() : {};
+    const favoritos = Array.isArray(dados.favoritos) ? [...dados.favoritos] : [];
+    const indiceAtual = favoritos.findIndex((item) => item.chave === chaveAlbum);
+
+    if (indiceAtual >= 0) {
+      if (!favoritoAtual) return { alterado: false, favorito: true };
+      favoritos.splice(indiceAtual, 1);
+      transacao.set(referencia, {
+        ...dados,
+        userId: uid,
+        banda,
+        favoritos,
+        atualizadoEm: serverTimestamp()
+      });
+      transacao.set(referenciaLog, {
+        userId: uid,
+        banda,
+        album,
+        tipo: 'album',
+        acao: 'desmarcado',
+        dataLocal,
+        criadoEm: serverTimestamp()
+      });
+      return { alterado: true, favorito: false };
+    }
+
+    if (favoritoAtual) return { alterado: false, favorito: false };
+    if (favoritos.length >= 2) throw new Error('limite-favoritos-banda');
+    favoritos.push({ chave: chaveAlbum, nome: album });
+    transacao.set(referencia, {
+      ...dados,
+      userId: uid,
+      banda,
+      favoritos,
+      atualizadoEm: serverTimestamp()
+    });
+    transacao.set(referenciaLog, {
+      userId: uid,
+      banda,
+      album,
+      tipo: 'album',
+      acao: 'marcado',
+      dataLocal,
+      criadoEm: serverTimestamp()
+    });
+    return { alterado: true, favorito: true };
+  });
+}
+
+function obterOpcoesMusicasBanda(albuns) {
+  const musicas = new Map();
+  albuns.forEach((album) => {
+    const nomeAlbum = String(album.nome || '').trim();
+    const nomes = [
+      ...(Array.isArray(album.faixas) ? album.faixas.map((faixa) => typeof faixa === 'string' ? faixa : faixa?.nome) : []),
+      album.favorita
+    ];
+    nomes.forEach((nome) => {
+      const musica = String(nome || '').trim();
+      if (!musica || !nomeAlbum) return;
+      const chave = `${normalizarTexto(musica)}::${normalizarTexto(nomeAlbum)}`;
+      if (!musicas.has(chave)) musicas.set(chave, { musica, album: nomeAlbum });
+    });
+  });
+  return [...musicas.values()];
+}
+
+function lerMusicaFavoritaGeralBanda(dados = {}) {
+  const musica = dados.musicaFavoritaGeral;
+  return musica && typeof musica === 'object'
+    ? { musica: String(musica.musica || '').trim(), album: String(musica.album || '').trim() }
+    : { musica: '', album: '' };
+}
+
+function abrirEditorMusicaFavoritaGeralBanda(banda) {
+  const formulario = document.getElementById('banda-musica-geral-form');
+  const atual = banda.musicaFavoritaGeral || { musica: '', album: '' };
+  const opcoesAlbum = [...new Set(banda.albuns.map((album) => String(album.nome || '').trim()).filter(Boolean))];
+  musicasRapidasBandaAtual = obterOpcoesMusicasBanda(banda.albuns);
+  formulario.dataset.banda = banda.nome;
+  formulario.reset();
+  document.getElementById('banda-musica-geral-band-label').textContent = banda.nome;
+  document.getElementById('banda-musica-geral-rapida').innerHTML = `<option value="">Escolha uma música e seu álbum</option>${musicasRapidasBandaAtual.map((item, indice) => `<option value="${indice}">${escaparHtml(item.musica)} · ${escaparHtml(item.album)}</option>`).join('')}`;
+  document.getElementById('banda-musica-geral-albuns').innerHTML = opcoesAlbum.map((album) => `<option value="${escaparHtml(album)}"></option>`).join('');
+  document.getElementById('banda-musica-geral-nome').value = atual.musica;
+  document.getElementById('banda-musica-geral-album').value = atual.album;
+  document.getElementById('banda-musica-geral-status').textContent = '';
+  const modal = document.getElementById('banda-musica-geral-modal');
+  modal.showModal();
+  document.getElementById('banda-musica-geral-nome').focus({ preventScroll: true });
+}
+
+async function salvarMusicaFavoritaGeralBanda(banda, musica, album) {
+  if (!usuarioAtual) throw new Error('sessao-expirada');
+  const uid = usuarioAtual.uid;
+  const referencia = doc(db, 'usuarios', uid, 'favoritos_bandas', criarIdDocumentoFavoritosBanda(banda));
+  const referenciaLog = doc(collection(db, 'usuarios', uid, 'historico_favoritos_bandas'));
+  const dataLocal = new Date().toISOString();
+  return runTransaction(db, async (transacao) => {
+    const snapshot = await transacao.get(referencia);
+    const dados = snapshot.exists() ? snapshot.data() : {};
+    const favoritos = Array.isArray(dados.favoritos) ? dados.favoritos : [];
+    const anterior = lerMusicaFavoritaGeralBanda(dados);
+    if (anterior.musica === musica && anterior.album === album) return { alterado: false };
+    transacao.set(referencia, {
+      ...dados,
+      userId: uid,
+      banda,
+      favoritos,
+      musicaFavoritaGeral: { musica, album },
+      atualizadoEm: serverTimestamp()
+    });
+    transacao.set(referenciaLog, {
+      userId: uid,
+      banda,
+      album,
+      albumAnterior: anterior.album,
+      albumAtual: album,
+      musicaAnterior: anterior.musica,
+      musicaAtual: musica,
+      tipo: 'musica_banda',
+      acao: anterior.musica ? 'alterada' : 'marcada',
+      dataLocal,
+      criadoEm: serverTimestamp()
+    });
+    return { alterado: true };
+  });
+}
+
+function descreverEventoFavoritoBanda(evento) {
+  if (evento.tipo === 'musica_banda') {
+    const mudanca = evento.acao === 'marcada' ? 'definida como' : 'alterada para';
+    return `Música favorita geral da banda ${mudanca} "${evento.musicaAtual}" (Álbum: ${evento.albumAtual || 'não informado'})`;
+  }
+  const album = `álbum "${evento.album || 'Sem título'}"`;
+  if (evento.tipo === 'musica') {
+    if (evento.acao === 'marcada') return `Música "${evento.musicaAtual}" marcada como favorita no ${album}`;
+    if (evento.acao === 'removida') return `Música favorita "${evento.musicaAnterior}" removida do ${album}`;
+    return `Música favorita alterada${evento.musicaAnterior ? ` de "${evento.musicaAnterior}"` : ''} para "${evento.musicaAtual}" no ${album}`;
+  }
+  return `Álbum "${evento.album || 'Sem título'}" ${evento.acao === 'marcado' ? 'marcado como favorito' : 'removido dos favoritos'}`;
+}
+
+function formatarDataHoraFavoritoBanda(valor) {
+  if (!valor) return 'Sem data';
+  const data = typeof valor.toDate === 'function' ? valor.toDate() : new Date(valor);
+  if (Number.isNaN(data.getTime())) return 'Sem data';
+  return new Intl.DateTimeFormat('pt-BR', { dateStyle: 'short', timeStyle: 'medium' }).format(data);
+}
+
+document.getElementById('lista-bandas')?.addEventListener('click', async (event) => {
+  const historicoBotao = event.target.closest('[data-banda-historico-toggle]');
+  if (historicoBotao) {
+    const painel = document.getElementById(historicoBotao.getAttribute('aria-controls'));
+    if (painel) {
+      painel.hidden = !painel.hidden;
+      historicoBotao.setAttribute('aria-expanded', String(!painel.hidden));
+    }
+    return;
+  }
+
+  const musicaGeralBotao = event.target.closest('[data-banda-musica-geral-open]');
+  if (musicaGeralBotao) {
+    const banda = bandasDadosAtuais.get(normalizarTexto(musicaGeralBotao.dataset.banda));
+    if (!banda) {
+      mostrarToast('Não foi possível carregar os dados desta banda.', 'erro');
+      return;
+    }
+    abrirEditorMusicaFavoritaGeralBanda(banda);
+    return;
+  }
+
+  const favoritoBotao = event.target.closest('[data-banda-favorito]');
+  if (!favoritoBotao) return;
+  const banda = favoritoBotao.dataset.banda;
+  const album = favoritoBotao.dataset.album;
+  const favoritoAtual = favoritoBotao.getAttribute('aria-pressed') === 'true';
+  favoritoBotao.disabled = true;
+  try {
+    const resultado = await salvarFavoritoAlbumBanda(banda, album, favoritoAtual);
+    if (!resultado.alterado) {
+      if (resultado.favorito !== favoritoAtual) await carregarBandas();
+      return;
+    }
+    mostrarToast(resultado.favorito ? `"${album}" marcado como favorito de ${banda}.` : `"${album}" removido dos favoritos de ${banda}.`);
+    await carregarBandas();
+  } catch (erro) {
+    if (erro.message === 'limite-favoritos-banda') {
+      mostrarToast('Cada banda pode ter no máximo 2 álbuns favoritos. Desmarque um para escolher outro.', 'aviso');
+    } else {
+      console.error('Erro ao atualizar álbum favorito da banda:', erro);
+      mostrarToast('Não foi possível atualizar o álbum favorito.', 'erro');
+    }
+  } finally {
+    if (favoritoBotao.isConnected) favoritoBotao.disabled = false;
+  }
+});
+
+document.getElementById('banda-musica-geral-rapida').addEventListener('change', (event) => {
+  if (event.target.value === '') return;
+  const indice = Number(event.target.value);
+  if (!Number.isInteger(indice) || !musicasRapidasBandaAtual[indice]) return;
+  const escolha = musicasRapidasBandaAtual[indice];
+  document.getElementById('banda-musica-geral-nome').value = escolha.musica;
+  document.getElementById('banda-musica-geral-album').value = escolha.album;
+});
+
+document.getElementById('banda-musica-geral-form').addEventListener('submit', async (event) => {
+  event.preventDefault();
+  const formulario = event.currentTarget;
+  const botao = document.getElementById('banda-musica-geral-salvar');
+  const banda = formulario.dataset.banda;
+  const musica = document.getElementById('banda-musica-geral-nome').value.trim();
+  const album = document.getElementById('banda-musica-geral-album').value.trim();
+  const status = document.getElementById('banda-musica-geral-status');
+  if (!banda || !musica || !album) {
+    status.textContent = 'Informe o nome da música e o álbum.';
+    return;
+  }
+  botao.disabled = true;
+  botao.setAttribute('aria-busy', 'true');
+  botao.textContent = 'Salvando…';
+  status.textContent = 'Salvando música favorita e registrando no histórico…';
+  try {
+    const resultado = await salvarMusicaFavoritaGeralBanda(banda, musica, album);
+    if (!resultado.alterado) {
+      mostrarToast('Essa já é a música favorita geral da banda.');
+    } else {
+      mostrarToast('Música favorita geral da banda atualizada.');
+    }
+    document.getElementById('banda-musica-geral-modal').close();
+    await carregarBandas();
+  } catch (erro) {
+    console.error('Erro ao salvar a música favorita geral da banda:', erro);
+    status.textContent = 'Não foi possível salvar. Tente novamente.';
+    mostrarToast('Não foi possível salvar a música favorita da banda.', 'erro');
+  } finally {
+    botao.disabled = false;
+    botao.removeAttribute('aria-busy');
+    botao.textContent = 'Salvar música favorita';
+  }
+});
+
+const bandaMusicaGeralModal = document.getElementById('banda-musica-geral-modal');
+bandaMusicaGeralModal.querySelectorAll('[data-banda-musica-geral-close]').forEach((botao) => {
+  botao.addEventListener('click', () => bandaMusicaGeralModal.close());
+});
+bandaMusicaGeralModal.addEventListener('click', (event) => {
+  if (event.target === bandaMusicaGeralModal) bandaMusicaGeralModal.close();
+});
+
 // SALVAR ÁLBUM
 document.getElementById('form-album').addEventListener('submit', async (e) => {
   e.preventDefault();
@@ -4217,6 +4509,14 @@ document.getElementById('form-album').addEventListener('submit', async (e) => {
     const id = document.getElementById('album-id').value;
     const nome = document.getElementById('album-nome').value;
     const banda = document.getElementById('album-banda').value;
+    const salvandoReaudicao = reaudicaoModoAtivo;
+    const registroEmEdicao = reaudicaoEditandoId
+      ? reaudicoesLista.find((item) => item.id === reaudicaoEditandoId)
+      : null;
+    const albumAnterior = salvandoReaudicao
+      ? registroEmEdicao || reaudicaoAlbumOriginal
+      : todosOsAlbuns.find((album) => album.id === id);
+    const musicaFavoritaAnterior = String(albumAnterior?.favorita || albumAnterior?.faixas?.find((faixa) => faixa.favorita)?.nome || '').trim();
     if (!id && !reaudicaoModoAtivo) {
       const duplicado = await buscarAlbumDuplicado(banda, nome);
       if (duplicado) {
@@ -4270,11 +4570,7 @@ document.getElementById('form-album').addEventListener('submit', async (e) => {
     const faixaFavoritaNumero = faixaFavorita ? faixas.indexOf(faixaFavorita) + 1 : null;
     const agoraISO = new Date().toISOString();
 
-    const salvandoReaudicao = reaudicaoModoAtivo;
     let idFirestoreCriado = null;
-    const registroEmEdicao = reaudicaoEditandoId
-      ? reaudicoesLista.find((item) => item.id === reaudicaoEditandoId)
-      : null;
     if (salvandoReaudicao) {
       const registroHistorico = {
         nome, banda, ano, subgenero, quantidadeFaixasApi, imagem: imagemFinal, favorita, faixaFavoritaNumero, obs, faixas,
@@ -4325,6 +4621,20 @@ document.getElementById('form-album').addEventListener('submit', async (e) => {
       const novoAlbum = await addDoc(collection(db, "albuns"), novoData);
       idFirestoreCriado = `album:${novoAlbum.id}`;
       mostrarToast("Álbum cadastrado com sucesso!");
+    }
+
+    if (normalizarTexto(musicaFavoritaAnterior) !== normalizarTexto(favorita)) {
+      try {
+        await registrarHistoricoMudancaMusicaFavorita({
+          banda,
+          album: nome,
+          anterior: musicaFavoritaAnterior,
+          atual: String(favorita || '').trim()
+        });
+      } catch (erroHistorico) {
+        console.error('Álbum salvo, mas não foi possível registrar a mudança da música favorita:', erroHistorico);
+        mostrarToast('Álbum salvo, mas não foi possível registrar a alteração no histórico.', 'erro');
+      }
     }
 
     const timerEraRascunho = String(timerAudicaoId || '').startsWith('rascunho-');
@@ -4641,55 +4951,143 @@ async function carregarBandas() {
       getDocs(query(collection(db, 'albuns'), where('userId', '==', usuarioAtual.uid))),
       getDocs(query(collection(db, 'historico_reaudicoes'), where('userId', '==', usuarioAtual.uid)))
     ]);
+    const [favoritosResultado, logsResultado] = await Promise.all([
+      getDocs(collection(db, 'usuarios', usuarioAtual.uid, 'favoritos_bandas'))
+        .then((resultado) => ({ resultado }))
+        .catch((erro) => ({ erro })),
+      getDocs(collection(db, 'usuarios', usuarioAtual.uid, 'historico_favoritos_bandas'))
+        .then((resultado) => ({ resultado }))
+        .catch((erro) => ({ erro }))
+    ]);
+    if (favoritosResultado.erro || logsResultado.erro) {
+      console.error('Não foi possível carregar favoritos/logs das bandas:', favoritosResultado.erro || logsResultado.erro);
+      mostrarToast('Favoritos e histórico indisponíveis. Verifique as regras do Firestore.', 'erro');
+    }
+    const favoritosSnapshot = favoritosResultado.resultado;
+    const logsSnapshot = logsResultado.resultado;
     const grupos = new Map();
+    const favoritosPorBanda = new Map();
+    const musicaFavoritaGeralPorBanda = new Map();
+    favoritosSnapshot?.docs.forEach((docSnap) => {
+      const dados = docSnap.data();
+      const chaveBanda = normalizarTexto(dados.banda);
+      favoritosPorBanda.set(chaveBanda, new Set(
+        (Array.isArray(dados.favoritos) ? dados.favoritos : [])
+          .map((favorito) => normalizarTexto(favorito.chave || favorito.nome))
+          .filter(Boolean)
+      ));
+      const musicaFavorita = lerMusicaFavoritaGeralBanda(dados);
+      if (musicaFavorita.musica || musicaFavorita.album) musicaFavoritaGeralPorBanda.set(chaveBanda, musicaFavorita);
+    });
+    historicoFavoritosBandas = logsSnapshot?.docs.map((docSnap) => ({ id: docSnap.id, ...docSnap.data() })) || [];
 
     const albuns = snapshot.docs
       .map((docSnap) => ({ id: docSnap.id, ...docSnap.data() }))
       .filter((album) => !album.isReaudicao && !album.integradoAlbumPrincipal)
       .map((album) => ({ ...album, isReaudicao: false, isCaderno: false, origemRegistro: 'Inédito' }));
-    const historico = historicoSnapshot.docs.flatMap((docSnap) => criarRegistrosHistoricoEstatisticas(docSnap.id, docSnap.data()));
+    const albunsPrincipais = new Map(albuns.map((album) => [
+      `${normalizarTexto(album.banda)}::${normalizarTexto(album.nome)}`,
+      album
+    ]));
+    const historico = historicoSnapshot.docs.flatMap((docSnap) =>
+      criarRegistrosHistoricoEstatisticas(docSnap.id, docSnap.data())
+    );
     selecionarRegistrosUnicosPorAlbum([...albuns, ...historico]).forEach((album) => {
       const nomeBanda = (album.banda || 'Banda não informada').trim();
       if (!grupos.has(nomeBanda)) grupos.set(nomeBanda, []);
-      grupos.get(nomeBanda).push(album);
+      const favoritos = favoritosPorBanda.get(normalizarTexto(nomeBanda)) || new Set();
+      const albumPrincipal = albunsPrincipais.get(`${normalizarTexto(album.banda)}::${normalizarTexto(album.nome)}`);
+      const possuiMusicaFavorita = (registro) => Boolean(
+        registro.musicaFavoritaEditada ||
+        String(registro.favorita || '').trim() ||
+        registro.faixas?.some((faixa) => faixa.favorita && String(faixa.nome || '').trim())
+      );
+      const dadosMusica = albumPrincipal && possuiMusicaFavorita(albumPrincipal) ? albumPrincipal : album;
+      const albumSemMusicaFavorita = { ...album };
+      delete albumSemMusicaFavorita.favorita;
+      grupos.get(nomeBanda).push({
+        ...albumSemMusicaFavorita,
+        ...(Object.prototype.hasOwnProperty.call(dadosMusica, 'favorita') ? { favorita: dadosMusica.favorita } : {}),
+        musicaFavoritaEditada: Boolean(dadosMusica.musicaFavoritaEditada),
+        faixas: dadosMusica.faixas || album.faixas,
+        favoritoDaBanda: favoritos.has(normalizarTexto(album.nome))
+      });
     });
 
     const bandas = Array.from(grupos.entries()).map(([nome, albuns]) => ({
       nome,
       albuns: albuns.sort((a, b) => Number(a.ano || 0) - Number(b.ano || 0)),
+      musicaFavoritaGeral: musicaFavoritaGeralPorBanda.get(normalizarTexto(nome)) || { musica: '', album: '' },
       media: albuns.reduce((total, album) => total + Number(album.media || 0), 0) / albuns.length
     })).sort((a, b) => b.media - a.media);
+    bandasDadosAtuais = new Map(bandas.map((banda) => [normalizarTexto(banda.nome), banda]));
 
     if (!bandas.length) {
       container.innerHTML = '<p class="empty-state">Cadastre um álbum para visualizar as discografias.</p>';
       return;
     }
 
-    container.innerHTML = bandas.map((banda) => `
-      <article class="banda-card">
-        <div class="banda-card-header">
-          <div>
-            <h3>${escaparHtml(banda.nome)}</h3>
-            <p>${banda.albuns.length} álbum(ns) na coleção</p>
+    container.innerHTML = bandas.map((banda, indiceBanda) => {
+      const idPainelHistorico = `historico-favoritos-banda-${indiceBanda}`;
+      const historicoBanda = historicoFavoritosBandas
+        .filter((evento) => normalizarTexto(evento.banda) === normalizarTexto(banda.nome))
+        .sort((a, b) => {
+          const obterTempo = (evento) => {
+            const valor = evento.dataLocal || evento.criadoEm;
+            const data = typeof valor?.toDate === 'function' ? valor.toDate() : new Date(valor || 0);
+            return Number.isFinite(data.getTime()) ? data.getTime() : 0;
+          };
+          return obterTempo(b) - obterTempo(a);
+        });
+      return `
+        <article class="banda-card">
+          <div class="banda-card-header">
+            <div>
+              <h3>${escaparHtml(banda.nome)}</h3>
+              <p>${banda.albuns.length} álbum(ns) na coleção</p>
+              <button type="button" class="banda-musica-geral" data-banda-musica-geral-open data-banda="${escaparHtml(banda.nome)}" aria-label="Editar música favorita geral de ${escaparHtml(banda.nome)}">
+                <span>🏆 Música favorita geral da banda:</span>
+                <strong>${escaparHtml(banda.musicaFavoritaGeral.musica || 'Escolher música')}</strong>
+                <span>· Álbum: ${escaparHtml(banda.musicaFavoritaGeral.album || 'Selecionar álbum')}</span>
+                <span class="banda-musica-geral-editar" aria-hidden="true">✎</span>
+              </button>
+            </div>
+            <div class="banda-card-tools">
+              <button type="button" class="banda-historico-toggle" data-banda-historico-toggle aria-controls="${idPainelHistorico}" aria-expanded="false" aria-label="Abrir log de alterações de ${escaparHtml(banda.nome)}" title="Log de Alterações">🕒</button>
+              <strong class="banda-media">${banda.media.toFixed(2)}<small>/10</small></strong>
+            </div>
           </div>
-          <strong class="banda-media">${banda.media.toFixed(2)}<small>/10</small></strong>
-        </div>
-        <div class="discografia-grafico" aria-label="Notas da discografia de ${escaparHtml(banda.nome)}">
-          ${banda.albuns.map((album) => {
+          <div id="${idPainelHistorico}" class="banda-historico" hidden>
+            <h4>Log de Alterações</h4>
+            ${historicoBanda.length
+              ? `<ul>${historicoBanda.map((evento) => `<li><time>${escaparHtml(formatarDataHoraFavoritoBanda(evento.dataLocal || evento.criadoEm))}</time><span>${escaparHtml(descreverEventoFavoritoBanda(evento))}</span></li>`).join('')}</ul>`
+              : '<p>Nenhuma alteração de favorito registrada.</p>'}
+          </div>
+          <div class="discografia-grafico" aria-label="Notas da discografia de ${escaparHtml(banda.nome)}">
+            ${banda.albuns.map((album) => {
             const nota = Math.max(0, Math.min(10, Number(album.media || 0)));
+            const nomeAlbum = album.nome || 'Álbum sem nome';
+            const faixaDestaque = String(album.musicaFavoritaEditada
+              ? album.favorita || ''
+              : album.favorita || album.faixas?.find((faixa) => faixa.favorita)?.nome || '').trim();
             return `
-              <div class="barra-album">
+              <div class="barra-album${album.favoritoDaBanda ? ' barra-album-favorito' : ''}">
                 <div class="barra-album-meta">
-                  <span title="${escaparHtml(album.nome || 'Álbum sem nome')}">${escaparHtml(album.nome || 'Álbum sem nome')} - ${escaparHtml(album.ano || 'N/A')} · ${escaparHtml(album.origemRegistro || 'Inédito')}</span>
-                  <strong>${nota.toFixed(1)}</strong>
+                  <span title="${escaparHtml(nomeAlbum)}">${escaparHtml(nomeAlbum)} - ${escaparHtml(album.ano || 'N/A')} · ${escaparHtml(album.origemRegistro || 'Inédito')}</span>
+                  <div class="barra-album-acoes">
+                    <strong>${nota.toFixed(1)}</strong>
+                    <button type="button" class="banda-album-favorito${album.favoritoDaBanda ? ' ativo' : ''}" data-banda-favorito data-banda="${escaparHtml(banda.nome)}" data-album="${escaparHtml(nomeAlbum)}" aria-pressed="${album.favoritoDaBanda}" aria-label="${album.favoritoDaBanda ? 'Desmarcar' : 'Marcar'} ${escaparHtml(nomeAlbum)} como favorito" title="${album.favoritoDaBanda ? 'Remover dos favoritos' : 'Marcar como favorito'}">${album.favoritoDaBanda ? '★' : '☆'}</button>
+                  </div>
                 </div>
                 <div class="barra-album-trilho"><span style="width: ${nota * 10}%"></span></div>
+                <p class="banda-musica-destaque">🎵 Música favorita: ${escaparHtml(faixaDestaque || 'Não definida')}</p>
               </div>
             `;
           }).join('')}
-        </div>
-      </article>
-    `).join('');
+          </div>
+        </article>
+      `;
+    }).join('');
   } catch (erro) {
     console.error('Erro ao carregar bandas:', erro);
     container.innerHTML = '<p class="empty-state">Não foi possível carregar as discografias.</p>';
@@ -6909,9 +7307,11 @@ const GARAGEM_COLECOES = {
   ativa: 'viagem_ativa'
 };
 const GARAGEM_POR_PAGINA = 10;
+const GARAGEM_ORIGEM_PADRAO = 'Rua Pasteur, Colombo, Paraná';
 const GARAGEM_TANQUE_CAPACIDADE = 13.6;
 const GARAGEM_TANQUE_RESERVA = 4.1;
 const GARAGEM_TANQUE_UTIL = 9.5;
+const GARAGEM_KM_EXTRA_RESERVA = 20;
 const GARAGEM_TANQUE_TOLERANCIA = 0.5;
 const GARAGEM_CONSUMO_MAXIMO_VALIDO_KM_L = 35;
 const GARAGEM_AUTONOMIA_MAXIMA_KM = 450;
@@ -6936,6 +7336,8 @@ let garagemGraficoViagensComparativo = null;
 let garagemGraficoViagensMensal = null;
 let garagemTimerInterval = null;
 let garagemManualRotaFallback = false;
+let garagemManualViagemPlanejada = null;
+let garagemPlanejamentoViagemAtual = null;
 let garagemRenderAgendado = false;
 let garagemViagensPrecisamRenderizar = false;
 let garagemRevealObserver = null;
@@ -7378,6 +7780,25 @@ function garagemCalcularAutonomiaEstimada(litros, consumoKmL) {
   };
 }
 
+function garagemCalcularAutonomiaComReserva(litros, consumoKmL) {
+  if (!Number.isFinite(litros) || litros < 0 || !Number.isFinite(consumoKmL) || consumoKmL <= 0) {
+    return { kmAteReserva: null, kmMargemReserva: null, valor: null, limitada: false, inconsistente: false };
+  }
+  const kmAteReserva = Math.max(0, litros - GARAGEM_TANQUE_RESERVA) * consumoKmL;
+  const kmMargemReserva = Math.min(GARAGEM_KM_EXTRA_RESERVA, Math.min(litros, GARAGEM_TANQUE_RESERVA) * consumoKmL);
+  const bruta = kmAteReserva + kmMargemReserva;
+  if (!Number.isFinite(bruta) || bruta > 500) {
+    return { kmAteReserva, kmMargemReserva, valor: null, limitada: false, inconsistente: true };
+  }
+  return {
+    kmAteReserva,
+    kmMargemReserva,
+    valor: Math.min(GARAGEM_AUTONOMIA_MAXIMA_KM, bruta),
+    limitada: bruta > GARAGEM_AUTONOMIA_MAXIMA_KM,
+    inconsistente: false
+  };
+}
+
 function garagemCalcularEstatisticasCombustivel(registros) {
   const combustiveis = garagemCombustiveisCalculados(registros);
   const abastecimentosValidos = combustiveis.filter((registro) => registro.consumoValido);
@@ -7449,26 +7870,40 @@ function garagemAtualizarPainelCombustivel(odometro = garagemConfig.odometro, co
   const alertaEl = garagemElemento('garagem-tanque-alerta');
   const reservaEl = garagemElemento('garagem-tanque-para-reserva');
   const tendenciaEl = garagemElemento('garagem-autonomia-tendencia');
+  const autonomiaReservaEl = garagemElemento('garagem-autonomia-reserva');
   const reservaAtiva = nivel !== null && nivel <= GARAGEM_TANQUE_RESERVA;
-  const autonomiaCalculada = garagemCalcularAutonomiaEstimada(nivel, consumo);
+  const autonomiaCalculada = garagemCalcularAutonomiaComReserva(nivel, consumo);
   const autonomiaInconsistente = autonomiaCalculada.inconsistente;
   const autonomiaLimitada = autonomiaCalculada.limitada;
   const autonomia = autonomiaCalculada.valor;
+  const kmAteReserva = autonomiaCalculada.kmAteReserva;
+  const kmMargemReserva = autonomiaCalculada.kmMargemReserva;
+  const kmMargemReservaTexto = Number.isFinite(kmMargemReserva) ? kmMargemReserva.toFixed(0) : '—';
 
   garagemAtualizarContador('garagem-tanque-litros', nivel, 'tanque', '— L / 13,6 L');
   barrasEl.setAttribute('aria-valuenow', nivel === null ? '0' : nivel.toFixed(1));
-  const combustivelUtil = nivel === null ? 0 : Math.max(0, Math.min(GARAGEM_TANQUE_UTIL, nivel - GARAGEM_TANQUE_RESERVA));
-  barrasEl.querySelectorAll('.garagem-tanque-barra i').forEach((barra, indice) => {
-    const fracao = Math.max(0, Math.min(1, (combustivelUtil - indice * 1.9) / 1.9));
+  const barrasTanque = [...barrasEl.querySelectorAll('.garagem-tanque-barra')];
+  const litrosPorBarra = GARAGEM_TANQUE_CAPACIDADE / barrasTanque.length;
+  barrasTanque.forEach((bloco, indice) => {
+    const barra = bloco.querySelector('i');
+    const fracao = nivel === null ? 0 : Math.max(0, Math.min(1, (nivel - indice * litrosPorBarra) / litrosPorBarra));
     barra.dataset.progress = String(fracao * 100);
     barra.style.width = '0%';
+    bloco.classList.toggle('reserva-piscando', reservaAtiva && indice === barrasTanque.length - 1);
   });
   garagemAnimarBarrasTanque(barrasEl);
   autonomiaEl.textContent = autonomiaInconsistente
     ? 'Autonomia inconsistente: revise os abastecimentos'
     : autonomia === null
       ? 'Autonomia estimada: — km'
-      : `Autonomia estimada: ${autonomiaLimitada ? 'até ' : ''}${autonomia.toFixed(0)} km`;
+      : `Autonomia estimada: ${autonomiaLimitada ? 'até ' : ''}${autonomia.toFixed(0)} km (inclui até ${kmMargemReservaTexto} km na reserva)`;
+  autonomiaReservaEl.textContent = autonomiaInconsistente
+    ? 'Revise os abastecimentos para calcular a distância até a reserva.'
+    : kmAteReserva === null || autonomia === null
+      ? 'Até a reserva: — km · Total com margem: — km'
+      : reservaAtiva
+        ? `Na reserva · até ${kmMargemReservaTexto} km extras estimados`
+        : `Até a reserva: ${kmAteReserva.toFixed(0)} km · Total com margem: ${autonomia.toFixed(0)} km`;
   if (autonomiaInconsistente) {
     garagemAtualizarContador('garagem-autonomia-atual', null, 'km', 'Revisar dados');
   } else if (autonomia === null) garagemAtualizarContador('garagem-autonomia-atual', null, 'km');
@@ -7477,13 +7912,11 @@ function garagemAtualizarPainelCombustivel(odometro = garagemConfig.odometro, co
   } else garagemAtualizarContador('garagem-autonomia-atual', autonomia, 'km');
   alertaEl.classList.toggle('ativo', reservaAtiva);
   if (reservaAtiva) {
-    const autonomiaReserva = consumo > 0 ? nivel * consumo : null;
-    alertaEl.innerHTML = `<strong>NA RESERVA · F-TRIP</strong><span>${nivel.toFixed(1).replace('.', ',')} L restantes</span><span>${autonomiaReserva === null ? 'Autonomia: — km' : `Autonomia da reserva: ${autonomiaReserva.toFixed(0)} km`}</span>`;
-    reservaEl.textContent = 'Reserva ativa: abasteça assim que possível.';
+    alertaEl.innerHTML = `<strong>NA RESERVA · F-TRIP</strong><span>${nivel.toFixed(1).replace('.', ',')} L restantes</span><span>Margem adicional estimada: até ${kmMargemReservaTexto} km</span>`;
+    reservaEl.textContent = `Reserva ativa: até ${kmMargemReservaTexto} km extras estimados; abasteça assim que possível.`;
   } else {
     alertaEl.innerHTML = '';
     const litrosAteReserva = nivel === null ? 0 : Math.max(0, nivel - GARAGEM_TANQUE_RESERVA);
-    const kmAteReserva = consumo > 0 ? litrosAteReserva * consumo : null;
     reservaEl.textContent = nivel === null
       ? 'Registre um abastecimento para estimar a entrada na reserva.'
       : `Faltam ${kmAteReserva === null ? '—' : kmAteReserva.toFixed(0)} km (${litrosAteReserva.toFixed(1).replace('.', ',')} L) para entrar na reserva.`;
@@ -7896,6 +8329,11 @@ function garagemCalcularCustoMedioCombustivel() {
 
 function garagemEstimarCustoViagem(viagem, baseCombustivel = garagemCalcularCustoMedioCombustivel()) {
   const distancia = Number(viagem.distanciaKm);
+  const litrosSalvos = viagem.litrosEstimados;
+  const custoSalvo = viagem.custoCombustivelEstimado;
+  if (Number.isFinite(litrosSalvos) && litrosSalvos >= 0 && Number.isFinite(custoSalvo) && custoSalvo >= 0) {
+    return { litros: litrosSalvos, custo: custoSalvo };
+  }
   if (!Number.isFinite(distancia) || distancia <= 0 || baseCombustivel.consumoKmL <= 0 || baseCombustivel.precoMedio === null) return null;
   const litros = distancia / baseCombustivel.consumoKmL;
   return { litros, custo: litros * baseCombustivel.precoMedio };
@@ -7956,15 +8394,20 @@ function garagemRenderizarChecklistPreViagem() {
 
 function garagemAtualizarPlanejadorViagem(odometro = garagemConfig.odometro) {
   const resultado = garagemElemento('garagem-trip-plan-result');
+  const acoes = garagemElemento('garagem-trip-plan-actions');
   const distanciaIda = Number(garagemElemento('garagem-trip-distance-input').value);
-  const distancia = distanciaIda * (garagemElemento('garagem-trip-roundtrip').checked ? 2 : 1);
+  const incluiVolta = garagemElemento('garagem-trip-roundtrip').checked;
+  const distancia = distanciaIda * (incluiVolta ? 2 : 1);
   if (!Number.isFinite(distancia) || distancia <= 0) {
     resultado.textContent = 'Informe a distância do passeio para calcular combustível e reserva.';
     resultado.classList.remove('garagem-trip-plan-alerta');
+    acoes.hidden = true;
+    garagemPlanejamentoViagemAtual = null;
     garagemAtualizarAlertaOleoPlanejado(null);
     return;
   }
   const distanciaFormatada = distancia.toLocaleString('pt-BR', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+  const destino = garagemElemento('garagem-trip-destination').value.trim();
   const combustiveis = garagemCombustiveisCalculados();
   const consumo = garagemConsumoRecente(combustiveis);
   const nivel = garagemCalcularSaldoTanque(combustiveis, Number(odometro || 0));
@@ -7973,20 +8416,83 @@ function garagemAtualizarPlanejadorViagem(odometro = garagemConfig.odometro) {
   if (consumo <= 0) {
     resultado.innerHTML = `<strong>${distanciaFormatada} km no total${garagemElemento('garagem-trip-roundtrip').checked ? ' · ida e volta' : ''}</strong><span>Registre abastecimentos válidos para estimar o combustível e o custo desta viagem.</span>`;
     resultado.classList.remove('garagem-trip-plan-alerta');
+    acoes.hidden = true;
+    garagemPlanejamentoViagemAtual = null;
     return;
   }
   const litrosNecessarios = distancia / consumo;
   const custo = baseCombustivel.precoMedio === null ? null : litrosNecessarios * baseCombustivel.precoMedio;
   const temNivelTanque = nivel !== null;
-  const autonomiaAtual = temNivelTanque ? nivel * consumo : null;
+  const autonomiaAtual = garagemCalcularAutonomiaComReserva(temNivelTanque ? nivel : GARAGEM_TANQUE_CAPACIDADE, consumo);
   const kmAteReserva = temNivelTanque ? Math.max(0, nivel - GARAGEM_TANQUE_RESERVA) * consumo : null;
-  const precisaAbastecer = temNivelTanque && litrosNecessarios > nivel;
+  const estimativaParadas = garagemCalcularAbastecimentosPlanejados(distancia, consumo, nivel);
+  const precisaAbastecer = estimativaParadas !== null && estimativaParadas.quantidade > 0;
   const entraNaReserva = temNivelTanque && distancia >= kmAteReserva && nivel > GARAGEM_TANQUE_RESERVA;
   const informacaoTanque = temNivelTanque
-    ? `<span>${precisaAbastecer ? 'Abasteça antes de sair' : 'Dá para fazer sem abastecer'} · Disponível: ${nivel.toFixed(1).replace('.', ',')} L de 13,6 L</span><span>${entraNaReserva ? `A reserva de 4,1 L começa por volta do km ${kmAteReserva.toFixed(0)} do trajeto` : nivel <= GARAGEM_TANQUE_RESERVA ? 'O tanque já está na reserva' : `Sem entrar na reserva neste rolê · autonomia até a reserva: ${kmAteReserva.toFixed(0)} km`}</span><small>Autonomia estimada atual: ${autonomiaAtual.toFixed(0)} km</small>`
-    : '<span>Não foi possível estimar o nível atual do tanque.</span>';
-  resultado.innerHTML = `<strong>${distanciaFormatada} km no total${garagemElemento('garagem-trip-roundtrip').checked ? ' · ida e volta' : ''}</strong><span>Combustível estimado: ${litrosNecessarios.toFixed(1).replace('.', ',')} L</span>${custo === null ? '<span>Registre valores de abastecimento para estimar o custo.</span>' : `<strong class="garagem-trip-plan-cost">Custo estimado: ${custo.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })}</strong>`}${informacaoTanque}<small>Consumo recente: ${consumo.toFixed(2).replace('.', ',')} km/L${baseCombustivel.precoMedio === null ? '' : ` · preço médio: ${baseCombustivel.precoMedio.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })}/L`}</small>`;
+    ? `<span>${precisaAbastecer ? 'Será necessário abastecer durante o trajeto' : 'Dá para fazer sem abastecer'} · Disponível: ${nivel.toFixed(1).replace('.', ',')} L de 13,6 L</span><span>${entraNaReserva ? `A reserva de 4,1 L começa por volta do km ${kmAteReserva.toFixed(0)} do trajeto` : nivel <= GARAGEM_TANQUE_RESERVA ? 'O tanque já está na reserva' : `Sem entrar na reserva neste rolê · autonomia até a reserva: ${kmAteReserva.toFixed(0)} km`}</span><small>Autonomia atual estimada (incluindo até 20 km na reserva): ${autonomiaAtual.valor.toFixed(0)} km</small>`
+    : `<span>Nível atual desconhecido · estimativa considerando tanque cheio (${GARAGEM_TANQUE_CAPACIDADE.toLocaleString('pt-BR')} L).</span><small>Autonomia estimada com tanque cheio (incluindo até 20 km na reserva): ${autonomiaAtual.valor.toFixed(0)} km</small>`;
+  const abastecimentosPrevistos = estimativaParadas === null
+    ? ''
+    : `<strong class="garagem-trip-refuels">${estimativaParadas.quantidade === 0 ? 'Nenhum abastecimento previsto no trajeto' : `Será necessário abastecer ${estimativaParadas.quantidade} ${estimativaParadas.quantidade === 1 ? 'vez' : 'vezes'} no trajeto`}${estimativaParadas.assumindoTanqueCheio ? ' · estimativa com tanque cheio' : ''}</strong>`;
+  resultado.innerHTML = `<strong>${distanciaFormatada} km no total${incluiVolta ? ' · ida e volta' : ''}</strong><span>Combustível estimado: ${litrosNecessarios.toFixed(1).replace('.', ',')} L</span>${custo === null ? '<span>Registre valores de abastecimento para estimar o custo.</span>' : `<strong class="garagem-trip-plan-cost">Custo estimado: ${custo.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })}</strong>`}${abastecimentosPrevistos}${informacaoTanque}<small>Consumo recente: ${consumo.toFixed(2).replace('.', ',')} km/L${baseCombustivel.precoMedio === null ? '' : ` · preço médio: ${baseCombustivel.precoMedio.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })}/L`}</small>`;
   resultado.classList.toggle('garagem-trip-plan-alerta', precisaAbastecer || entraNaReserva || (temNivelTanque && nivel <= GARAGEM_TANQUE_RESERVA));
+  garagemPlanejamentoViagemAtual = {
+    origem: garagemElemento('garagem-trip-origin').value.trim() || GARAGEM_ORIGEM_PADRAO,
+    destino,
+    distanciaIda,
+    distanciaTotal: distancia,
+    incluiVolta,
+    litrosEstimados: litrosNecessarios,
+    custoCombustivelEstimado: custo,
+    consumoKmLReferencia: consumo,
+    precoMedioLitroReferencia: baseCombustivel.precoMedio,
+    abastecimentosPrevistos: estimativaParadas?.quantidade ?? null
+  };
+  acoes.hidden = !destino;
+}
+
+function garagemCalcularAbastecimentosPlanejados(distancia, consumoKmL, litrosDisponiveis) {
+  if (!Number.isFinite(distancia) || distancia <= 0 || !Number.isFinite(consumoKmL) || consumoKmL <= 0) return null;
+  const tanqueInicial = Number.isFinite(litrosDisponiveis)
+    ? Math.max(0, Math.min(GARAGEM_TANQUE_CAPACIDADE, litrosDisponiveis))
+    : GARAGEM_TANQUE_CAPACIDADE;
+  const autonomiaInicial = garagemCalcularAutonomiaComReserva(tanqueInicial, consumoKmL).valor;
+  const autonomiaTanqueCheio = GARAGEM_TANQUE_UTIL * consumoKmL + GARAGEM_KM_EXTRA_RESERVA;
+  if (!Number.isFinite(autonomiaInicial) || !Number.isFinite(autonomiaTanqueCheio) || autonomiaTanqueCheio <= 0) return null;
+  const distanciaAposTanqueAtual = Math.max(0, distancia - autonomiaInicial);
+  return {
+    quantidade: Math.ceil(distanciaAposTanqueAtual / autonomiaTanqueCheio),
+    assumindoTanqueCheio: !Number.isFinite(litrosDisponiveis)
+  };
+}
+
+function garagemAdicionarViagemPlanejada() {
+  const planejamento = garagemPlanejamentoViagemAtual;
+  if (!planejamento || !planejamento.destino) {
+    mostrarToast('Informe o destino, a distância e um consumo válido antes de adicionar a viagem.', 'erro');
+    return;
+  }
+  garagemPrepararNovoFormulario('garagem-manual-modal');
+  garagemAbrirModal('garagem-manual-modal');
+  garagemManualViagemPlanejada = planejamento;
+  garagemElemento('garagem-manual-origem').value = planejamento.origem || GARAGEM_ORIGEM_PADRAO;
+  garagemElemento('garagem-manual-destino').value = planejamento.destino;
+  garagemElemento('garagem-manual-volta').checked = planejamento.incluiVolta;
+  garagemElemento('garagem-manual-volta-campos').classList.toggle('escondido', !planejamento.incluiVolta);
+  garagemElemento('garagem-manual-plan-distance').value = `${planejamento.distanciaTotal.toLocaleString('pt-BR', { maximumFractionDigits: 1 })} km${planejamento.incluiVolta ? ' · ida e volta' : ''}`;
+  garagemElemento('garagem-manual-plan-liters').value = `${planejamento.litrosEstimados.toLocaleString('pt-BR', { maximumFractionDigits: 1 })} L`;
+  garagemElemento('garagem-manual-plan-cost').value = planejamento.custoCombustivelEstimado === null
+    ? 'Indisponível sem preço médio'
+    : planejamento.custoCombustivelEstimado.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+  garagemElemento('garagem-manual-planejamento-resumo').hidden = false;
+  garagemElemento('garagem-manual-submit').textContent = 'Confirmar viagem planejada';
+}
+
+function garagemLimparAtalhoViagemPlanejada() {
+  if (!garagemManualViagemPlanejada) return;
+  garagemManualViagemPlanejada = null;
+  garagemElemento('garagem-manual-planejamento-resumo').hidden = true;
+  garagemElemento('garagem-manual-submit').textContent = 'Calcular rota e salvar';
 }
 
 function garagemAtualizarAlertaOleoPlanejado(distancia) {
@@ -8684,7 +9190,13 @@ async function garagemSalvarRotaManual(evento) {
     const anotacoes = garagemElemento('garagem-manual-anotacoes').value.trim();
     let ida;
     let volta = null;
-    if (garagemManualRotaFallback) {
+    if (garagemManualViagemPlanejada) {
+      const planejamento = garagemManualViagemPlanejada;
+      ida = { distanciaKm: planejamento.distanciaIda, duracaoSegundos: 0, geometria: null };
+      if (planejamento.incluiVolta) {
+        volta = { distanciaKm: planejamento.distanciaIda, duracaoSegundos: 0, geometria: null };
+      }
+    } else if (garagemManualRotaFallback) {
       const distanciaTotal = Number(garagemElemento('garagem-manual-distancia-total').value);
       if (!Number.isFinite(distanciaTotal) || distanciaTotal <= 0) throw new Error('Informe uma distância total válida em quilômetros.');
       ida = { distanciaKm: distanciaTotal, duracaoSegundos: 0, geometria: null };
@@ -8713,7 +9225,14 @@ async function garagemSalvarRotaManual(evento) {
       distanciaKm, duracaoSegundos, velocidadeMaxima: 0, velocidadeMedia: duracaoSegundos > 0 ? distanciaKm / (duracaoSegundos / 3600) : 0,
       geometria: garagemSerializarGeometria(ida.geometria),
       volta: volta ? { ...volta, geometria: garagemSerializarGeometria(volta.geometria), paradas: garagemElemento('garagem-manual-paradas-volta').value.split('\n').map((item) => item.trim()).filter(Boolean) } : null,
-      incluiVolta: incluirVolta,
+      incluiVolta: garagemManualViagemPlanejada ? garagemManualViagemPlanejada.incluiVolta : incluirVolta,
+      ...(garagemManualViagemPlanejada ? {
+        litrosEstimados: garagemManualViagemPlanejada.litrosEstimados,
+        custoCombustivelEstimado: garagemManualViagemPlanejada.custoCombustivelEstimado,
+        consumoKmLReferencia: garagemManualViagemPlanejada.consumoKmLReferencia,
+        precoMedioLitroReferencia: garagemManualViagemPlanejada.precoMedioLitroReferencia,
+        abastecimentosPrevistos: garagemManualViagemPlanejada.abastecimentosPrevistos
+      } : {}),
       categoria: categoria || null,
       terrenos: garagemNormalizarTerrenos(terrenos),
       fotoUrl: fotoUrl || null,
@@ -8728,6 +9247,8 @@ async function garagemSalvarRotaManual(evento) {
     garagemElemento('garagem-manual-fallback').classList.add('escondido');
     garagemElemento('garagem-manual-distancia-total').required = false;
     garagemManualRotaFallback = false;
+    garagemManualViagemPlanejada = null;
+    garagemElemento('garagem-manual-planejamento-resumo').hidden = true;
     garagemElemento('garagem-manual-modal').close();
     mostrarToast('Viagem registrada com sucesso!');
   } catch (erro) {
@@ -8736,7 +9257,9 @@ async function garagemSalvarRotaManual(evento) {
   } finally {
     botao.disabled = false;
     botao.removeAttribute('aria-busy');
-    botao.textContent = garagemManualRotaFallback ? 'Salvar distância manual' : 'Calcular rota e salvar';
+    botao.textContent = garagemManualViagemPlanejada
+      ? 'Confirmar viagem planejada'
+      : garagemManualRotaFallback ? 'Salvar distância manual' : 'Calcular rota e salvar';
   }
 }
 
@@ -8811,11 +9334,15 @@ function garagemPrepararNovoFormulario(id) {
   }
   if (id === 'garagem-manual-modal') {
     garagemElemento('garagem-manual-form').reset();
+    garagemElemento('garagem-manual-origem').value = GARAGEM_ORIGEM_PADRAO;
     garagemElemento('garagem-manual-data').value = garagemDataHoje();
+    garagemElemento('garagem-manual-submit').textContent = 'Calcular rota e salvar';
     garagemElemento('garagem-manual-volta-campos').classList.add('escondido');
     garagemElemento('garagem-manual-fallback').classList.add('escondido');
+    garagemElemento('garagem-manual-planejamento-resumo').hidden = true;
     garagemElemento('garagem-manual-distancia-total').required = false;
     garagemManualRotaFallback = false;
+    garagemManualViagemPlanejada = null;
     garagemRenderizarChecklistPreViagem();
     return;
   }
@@ -9106,9 +9633,14 @@ document.querySelectorAll('[data-garagem-terreno-filter]').forEach((botao) => bo
 garagemElemento('garagem-trip-distance-input').addEventListener('input', () => garagemAtualizarPlanejadorViagem());
 garagemElemento('garagem-trip-roundtrip').addEventListener('change', () => garagemAtualizarPlanejadorViagem());
 garagemElemento('garagem-trip-route-calculate').addEventListener('click', garagemCalcularRotaPlanejada);
+garagemElemento('garagem-trip-add-planned').addEventListener('click', garagemAdicionarViagemPlanejada);
+if (!garagemElemento('garagem-trip-origin').value.trim()) garagemElemento('garagem-trip-origin').value = GARAGEM_ORIGEM_PADRAO;
 ['garagem-trip-origin', 'garagem-trip-destination'].forEach((id) => garagemElemento(id).addEventListener('input', () => {
   garagemElemento('garagem-trip-route-status').textContent = '';
+  garagemAtualizarPlanejadorViagem();
 }));
+['garagem-manual-origem', 'garagem-manual-destino', 'garagem-manual-paradas', 'garagem-manual-paradas-volta'].forEach((id) => garagemElemento(id).addEventListener('input', garagemLimparAtalhoViagemPlanejada));
+garagemElemento('garagem-manual-volta-diferente').addEventListener('change', garagemLimparAtalhoViagemPlanejada);
 
 function garagemAbrirEdicaoViagem(viagem) {
   const formulario = garagemElemento('garagem-trip-edit-form');
@@ -9186,6 +9718,7 @@ garagemElemento('garagem-trip-edit-form').addEventListener('submit', async (even
 });
 garagemElemento('garagem-manual-volta').addEventListener('change', (evento) => {
   const incluirVolta = evento.target.checked;
+  garagemLimparAtalhoViagemPlanejada();
   garagemElemento('garagem-manual-volta-campos').classList.toggle('escondido', !incluirVolta);
 });
 garagemElemento('garagem-manual-form').addEventListener('submit', garagemSalvarRotaManual);
