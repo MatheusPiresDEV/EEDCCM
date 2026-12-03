@@ -5174,11 +5174,18 @@ function normalizarTipoLeitura(tipo) {
 
 function normalizarStatusLeitura(status) {
   const normalizado = normalizarTexto(status || 'fila');
-  if (['lido', 'lida', 'concluido', 'concluida', 'read'].includes(normalizado)) return 'lido';
-  if (['lendo', 'em andamento', 'reading', 'in progress'].includes(normalizado)) return 'lendo';
-  if (['fila', 'na fila', 'nao lido', 'nao lida', 'nao iniciado', 'nao iniciada', 'to read'].includes(normalizado)) return 'fila';
+  if (['lido', 'lida', 'lidos', 'lidas', 'concluido', 'concluida', 'concluidos', 'concluidas', 'read'].includes(normalizado)) return 'lido';
+  if (['lendo', 'em andamento', 'em leitura', 'reading', 'in progress'].includes(normalizado)) return 'lendo';
+  if (['fila', 'na fila', 'nao lido', 'nao lida', 'nao lidos', 'nao lidas', 'nao iniciado', 'nao iniciada', 'to read', 'unread'].includes(normalizado)) return 'fila';
   if (['abandonado', 'abandonada', 'dropped'].includes(normalizado)) return 'abandonado';
   return normalizado;
+}
+
+function obterStatusIndicadorLeitura(item) {
+  const valor = [item.status, item.statusLeitura, item.estado, item.situacao]
+    .find((status) => status !== null && status !== undefined && String(status).trim());
+  const status = normalizarStatusLeitura(valor);
+  return ['lido', 'lendo', 'fila', 'abandonado'].includes(status) ? status : 'fila';
 }
 
 function formatarStatusLeitura(status) {
@@ -5406,7 +5413,7 @@ function atualizarIndicadorRaioX(id, valor, detalhe, percentual = false, barra =
 
   const alvo = Math.max(0, Math.round(Number(valor) || 0));
   const alvoBarra = barra === null ? null : Math.max(0, Math.min(100, Math.round(Number(barra) || 0)));
-  const estado = `${alvo}:${percentual}:${alvoBarra}`;
+  const estado = `${alvo}:${percentual}:${alvoBarra}:${detalhe}`;
   if (card.dataset.raioxEstado === estado) return;
 
   card.dataset.raioxEstado = estado;
@@ -5439,12 +5446,12 @@ function atualizarIndicadorRaioX(id, valor, detalhe, percentual = false, barra =
 
 function calcularResumoRaioXLeitura(lista) {
   const livros = lista.filter((item) => normalizarTipoLeitura(item.tipo) === 'livro');
-  const hqs = lista.filter((item) => ['quadrinho', 'manga'].includes(normalizarTipoLeitura(item.tipo)));
+  const hqs = lista.filter((item) => normalizarTipoLeitura(item.tipo) === 'quadrinho');
   const resumir = (itens) => {
     const total = itens.length;
-    const lidos = itens.filter((item) => normalizarStatusLeitura(item.status) === 'lido').length;
-    const naoLidos = itens.filter((item) => normalizarStatusLeitura(item.status) === 'fila').length;
-    const lendo = itens.filter((item) => normalizarStatusLeitura(item.status) === 'lendo').length;
+    const lidos = itens.filter((item) => obterStatusIndicadorLeitura(item) === 'lido').length;
+    const naoLidos = itens.filter((item) => obterStatusIndicadorLeitura(item) === 'fila').length;
+    const lendo = itens.filter((item) => obterStatusIndicadorLeitura(item) === 'lendo').length;
     const percentual = (quantidade) => total ? Math.round((quantidade / total) * 100) : 0;
     return { total, lidos, naoLidos, lendo, percentualLidos: percentual(lidos), percentualNaoLidos: percentual(naoLidos), percentualLendo: percentual(lendo) };
   };
@@ -5461,7 +5468,7 @@ function renderizarRaioXLeitura(lista) {
   };
 
   atualizarCategoria(resumo.livros, 'livros', 'livros');
-  atualizarCategoria(resumo.hqs, 'hqs', 'HQs');
+  atualizarCategoria(resumo.hqs, 'hqs', 'quadrinhos');
 }
 
 function renderizarEstatisticasLeitura(lista) {
@@ -5479,7 +5486,7 @@ function renderizarEstatisticasLeitura(lista) {
     { chave: 'fila', rotulo: 'Na Fila' },
     { chave: 'abandonado', rotulo: 'Abandonado' }
   ];
-  const statusDados = statusConfig.map(({ chave }) => lista.filter((item) => normalizarStatusLeitura(item.status) === chave).length);
+  const statusDados = statusConfig.map(({ chave }) => lista.filter((item) => obterStatusIndicadorLeitura(item) === chave).length);
   const editorasMap = new Map();
   lista.forEach((item) => {
     const editora = String(item.editora || '').trim() || 'Outras';
