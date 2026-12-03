@@ -24,6 +24,7 @@ const firebaseFunctions = getFunctions(app);
 const graficoRevealStates = new WeakMap();
 let graficoRevealObserver = null;
 let heatmapRevealObserver = null;
+let leituraRaioXObserver = null;
 
 function renderizarTooltipGraficoExterno({ chart, tooltip }) {
   const container = chart.canvas?.parentElement;
@@ -935,6 +936,11 @@ let leituraPersonagensChart = null;
 let quadrinhosUnsubscribe = null;
 let quadrinhosLista = [];
 let quadrinhosPagina = 1;
+let leituraTabAtiva = 'estante';
+let quadrinhosBuscaTimer = null;
+let quadrinhosBuscaController = null;
+let quadrinhosResultadosBusca = new Map();
+let leituraRitmoDiario = 0;
 const OBRAS_POR_PAGINA = 12;
 let imagemBase64Temp = "";
 let todosOsAlbuns = [];
@@ -4759,7 +4765,137 @@ function lerCapaCadernoCompactada(input) {
 }
 
 function formatarStatusLeitura(status) {
-  return ({ lido: 'Lido', lendo: 'Lendo', fila: 'Na Fila' })[status] || status || 'Na Fila';
+  return ({ lido: 'Lido', lendo: 'Lendo', fila: 'Na Fila', abandonado: 'Abandonado' })[status] || status || 'Na Fila';
+}
+
+function formatarTipoLeitura(tipo) {
+  return ({ livro: 'Livro', quadrinho: 'Quadrinho', manga: 'Mangá' })[tipo] || 'Quadrinho';
+}
+
+function obterPaginaAtualLeitura(item) {
+  const total = Math.max(0, Number(item.paginas) || 0);
+  const paginaSalva = Number(item.paginaAtual);
+  const pagina = Number.isFinite(paginaSalva) ? paginaSalva : item.status === 'lido' ? total : 0;
+  return Math.max(0, total > 0 ? Math.min(total, pagina) : pagina);
+}
+
+function calcularResumoLeitura(lista) {
+  let paginasLidas = 0;
+  let primeiraLeitura = Infinity;
+  const notas = [];
+  let obraMaisLonga = null;
+  lista.forEach((item) => {
+    const status = String(item.status || 'fila').toLowerCase();
+    const paginas = Math.max(0, Number(item.paginas) || 0);
+    if (status === 'lido') paginasLidas += paginas;
+    else if (status === 'lendo' || status === 'abandonado') paginasLidas += obterPaginaAtualLeitura(item);
+    const paginaAtual = obterPaginaAtualLeitura(item);
+    if (paginas > 0 && (status === 'lido' || paginaAtual > 0)) {
+      const inicio = Date.parse(item.dataInicio || item.criadoEm || '');
+      if (Number.isFinite(inicio)) primeiraLeitura = Math.min(primeiraLeitura, inicio);
+    }
+    const nota = Number(item.nota);
+    if (Number.isFinite(nota) && nota > 0) notas.push(nota);
+    if (paginas > 0 && (!obraMaisLonga || paginas > obraMaisLonga.paginas)) obraMaisLonga = { titulo: item.titulo, paginas };
+  });
+  const diasDeLeitura = Number.isFinite(primeiraLeitura)
+    ? Math.max(1, Math.ceil((Date.now() - primeiraLeitura) / 86400000))
+    : 0;
+  leituraRitmoDiario = diasDeLeitura > 0 ? paginasLidas / diasDeLeitura : 0;
+  return {
+    paginasLidas,
+    paginasPorDia: leituraRitmoDiario,
+    obraMaisLonga,
+    notaMedia: notas.length ? notas.reduce((soma, nota) => soma + nota, 0) / notas.length : null
+  };
+}
+
+function estimarTempoRestanteLeitura(item) {
+  const paginas = Math.max(0, Number(item.paginas) || 0);
+  if (!paginas) return 'Adicione o total de páginas para estimar o término.';
+  const restantes = Math.max(0, paginas - obterPaginaAtualLeitura(item));
+  if (restantes === 0) return 'Últimas páginas — leitura concluída em breve.';
+  if (leituraRitmoDiario <= 0) return 'Registre mais leituras para estimar o término.';
+  const dias = Math.max(1, Math.ceil(restantes / leituraRitmoDiario));
+  return `Cerca de ${dias} dia${dias === 1 ? '' : 's'} para terminar (${leituraRitmoDiario.toFixed(1).replace('.', ',')} pág./dia).`;
+}
+
+function renderizarCardLeitura(item, compacto = false) {
+  const paginas = Math.max(0, Number(item.paginas) || 0);
+  const paginaAtual = obterPaginaAtualLeitura(item);
+  const progresso = paginas > 0 ? Math.min(100, Math.round((paginaAtual / paginas) * 100)) : 0;
+  const nota = Number(item.nota);
+  const capa = String(item.capa || '');
+  const status = String(item.status || 'fila').toLowerCase();
+  const imagem = capa
+    ? `<img src="${escaparHtml(capa)}" alt="Capa de ${escaparHtml(item.titulo || 'obra')}" loading="lazy" onerror="this.hidden=true">`
+    : '';
+  return `
+    <article class="leitura-book-card${compacto ? ' leitura-book-card-compacto' : ''}">
+      <div class="leitura-book-cover">
+        <span class="leitura-cover-placeholder" aria-hidden="true">📚</span>
+        ${imagem}
+        <span class="leitura-status-badge leitura-status-${escaparHtml(status)}">${escaparHtml(formatarStatusLeitura(status))}</span>
+      </div>
+      <div class="leitura-book-info">
+        <div class="leitura-book-badges">
+          <span class="leitura-type-badge leitura-type-${escaparHtml(item.tipo || 'quadrinho')}">${escaparHtml(formatarTipoLeitura(item.tipo))}</span>
+          ${Number.isFinite(nota) && nota > 0 ? `<span class="leitura-rating" aria-label="Nota ${nota} de 10">★ ${nota.toLocaleString('pt-BR')}/10</span>` : '<span class="leitura-rating leitura-rating-vazia">Sem nota</span>'}
+        </div>
+        <h3 title="${escaparHtml(item.titulo || '')}">${escaparHtml(item.titulo || 'Sem título')}</h3>
+        <p class="leitura-book-author">${escaparHtml(item.autor || 'Autor não informado')}</p>
+        <p class="leitura-book-publisher">${escaparHtml(item.editora || 'Editora não informada')}</p>
+        ${item.personagem ? `<p class="leitura-book-series">${escaparHtml(item.personagem)}</p>` : ''}
+        ${status === 'lendo' ? `
+          <div class="leitura-progress">
+            <div class="leitura-progress-copy"><span>Progresso</span><strong>${paginas ? `${progresso}%` : `Página ${paginaAtual}`}</strong></div>
+            ${paginas ? `<div class="leitura-progress-track" role="progressbar" aria-label="Progresso de ${escaparHtml(item.titulo || 'leitura')}" aria-valuemin="0" aria-valuemax="${paginas}" aria-valuenow="${paginaAtual}"><span style="width:${progresso}%"></span></div>` : ''}
+            <small>${paginas ? `Página ${paginaAtual} de ${paginas}` : 'Informe o total de páginas para ver o progresso.'}</small>
+            ${compacto ? `<small class="leitura-eta">${escaparHtml(estimarTempoRestanteLeitura(item))}</small>` : ''}
+            <div class="leitura-progress-actions">
+              <button type="button" class="btn-secundario btn-sm" data-leitura-add-pages="${escaparHtml(item.id)}">+10 páginas</button>
+              <button type="button" class="btn-secundario btn-sm" data-leitura-update-page="${escaparHtml(item.id)}">Atualizar página atual</button>
+            </div>
+          </div>
+        ` : ''}
+        ${status !== 'lendo' && status === 'lido' && paginas ? `<p class="leitura-book-pages">${paginas.toLocaleString('pt-BR')} páginas</p>` : ''}
+        ${item.tempoLeituraTexto ? `<p class="leitura-book-meta">Tempo de leitura: ${escaparHtml(item.tempoLeituraTexto)}</p>` : ''}
+        ${item.observacoes ? `<p class="leitura-book-notes">${escaparHtml(item.observacoes)}</p>` : ''}
+        <div class="leitura-book-actions"><button type="button" class="btn-alerta btn-sm" data-leitura-editar="${escaparHtml(item.id)}">Editar</button><button type="button" class="btn-perigo btn-sm" data-leitura-excluir="${escaparHtml(item.id)}">Excluir</button></div>
+      </div>
+    </article>
+  `;
+}
+
+function atualizarFiltroEditoras() {
+  const filtro = document.getElementById('leitura-filtro-editora');
+  if (!filtro) return;
+  const selecionada = filtro.value || 'todas';
+  const editoras = [...new Set(quadrinhosLista.map((item) => String(item.editora || '').trim()).filter(Boolean))]
+    .sort((a, b) => a.localeCompare(b, 'pt-BR'));
+  filtro.innerHTML = `<option value="todas">Todas as editoras</option>${editoras.map((editora) => `<option value="${escaparHtml(editora)}">${escaparHtml(editora)}</option>`).join('')}`;
+  filtro.value = editoras.includes(selecionada) ? selecionada : 'todas';
+}
+
+function renderizarEstanteFiltrada() {
+  atualizarFiltroEditoras();
+  const termo = String(document.getElementById('leitura-busca')?.value || '').trim().toLocaleLowerCase('pt-BR');
+  const tipo = document.getElementById('leitura-filtro-tipo')?.value || 'todos';
+  const status = document.getElementById('leitura-filtro-status')?.value || 'todos';
+  const editora = document.getElementById('leitura-filtro-editora')?.value || 'todas';
+  const ordenacao = document.getElementById('leitura-ordenacao')?.value || 'recentes';
+  const lista = quadrinhosLista.filter((item) => {
+    const textoBusca = [item.titulo, item.autor, item.personagem, item.editora].join(' ').toLocaleLowerCase('pt-BR');
+    return (!termo || textoBusca.includes(termo))
+      && (tipo === 'todos' || String(item.tipo || 'quadrinho').toLowerCase() === tipo)
+      && (status === 'todos' || String(item.status || 'fila').toLowerCase() === status)
+      && (editora === 'todas' || String(item.editora || '').trim() === editora);
+  }).sort((a, b) => {
+    if (ordenacao === 'nota') return (Number(b.nota) || 0) - (Number(a.nota) || 0);
+    if (ordenacao === 'paginas') return (Number(b.paginas) || 0) - (Number(a.paginas) || 0);
+    return Date.parse(b.atualizadoEm || b.criadoEm || 0) - Date.parse(a.atualizadoEm || a.criadoEm || 0);
+  });
+  renderizarQuadrinhosLivros(lista);
 }
 
 function renderizarQuadrinhosLivros(lista) {
@@ -4769,39 +4905,141 @@ function renderizarQuadrinhosLivros(lista) {
   quadrinhosPagina = Math.min(Math.max(1, quadrinhosPagina), totalPaginas);
   const inicio = (quadrinhosPagina - 1) * OBRAS_POR_PAGINA;
   const pagina = lista.slice(inicio, inicio + OBRAS_POR_PAGINA);
-  container.innerHTML = pagina.length ? pagina.map((item) => `
-    <article class="card-album leitura-card">
-      ${item.capa ? `<img src="${escaparHtml(item.capa)}" alt="Capa de ${escaparHtml(item.titulo)}">` : ''}
-      <div class="card-cabecalho"><span class="badge-nmp">${item.tipo === 'livro' ? 'Livro' : 'Quadrinho'}</span><span class="nota-badge">${item.nota ?? '-'}/10</span></div>
-      <h3>${escaparHtml(item.titulo)}</h3>
-      <p class="album-artist">${escaparHtml(item.editora || 'Editora não informada')}</p>
-      <p>Status: ${formatarStatusLeitura(item.status)}</p>
-      ${Number(item.paginas) > 0 ? `<p>Páginas: ${Number(item.paginas)}</p>` : ''}
-      ${item.tempoLeituraTexto ? `<p>Tempo de leitura: ${escaparHtml(item.tempoLeituraTexto)}</p>` : ''}
-      ${item.personagem ? `<p>História: ${escaparHtml(item.personagem)}</p>` : ''}
-      <div class="card-acoes"><button type="button" class="btn-alerta" data-leitura-editar="${item.id}">Editar</button><button type="button" class="btn-perigo" data-leitura-excluir="${item.id}">Excluir</button></div>
-    </article>
-  `).join('') : '<p class="empty-state">Nenhum quadrinho ou livro cadastrado.</p>';
+  container.innerHTML = pagina.length ? pagina.map((item) => renderizarCardLeitura(item)).join('') : '<p class="empty-state leitura-estante-vazia">Nenhum item encontrado. Adicione uma obra ou ajuste os filtros.</p>';
   const info = document.getElementById('info-pagina-quadrinhos');
   const anterior = document.getElementById('btn-pagina-quadrinhos-anterior');
   const proxima = document.getElementById('btn-pagina-quadrinhos-proxima');
+  const paginacao = document.getElementById('paginacao-quadrinhos');
+  if (paginacao) paginacao.classList.toggle('escondido', lista.length <= OBRAS_POR_PAGINA);
   if (info) info.textContent = `Página ${quadrinhosPagina} de ${totalPaginas}`;
   if (anterior) anterior.disabled = quadrinhosPagina <= 1;
   if (proxima) proxima.disabled = quadrinhosPagina >= totalPaginas;
 }
 
+function renderizarLeiturasEmAndamento(lista) {
+  const container = document.getElementById('lista-leitura-agora');
+  if (!container) return;
+  const lendo = lista.filter((item) => String(item.status || '').toLowerCase() === 'lendo');
+  container.innerHTML = lendo.length
+    ? lendo.map((item) => renderizarCardLeitura(item, true)).join('')
+    : '<p class="empty-state leitura-estante-vazia">Nenhuma leitura em andamento. Escolha um item da estante e marque como “Lendo”.</p>';
+}
+
+function animarIndicadorRaioX(card) {
+  if (!card || card.dataset.raioxAnimado === 'true') return;
+  card.dataset.raioxAnimado = 'true';
+  leituraRaioXObserver?.unobserve(card);
+
+  const numero = card.querySelector('.leitura-raiox-number');
+  const barra = card.querySelector('.leitura-raiox-track');
+  const preenchimento = barra?.querySelector('span');
+  const alvo = Math.max(0, Number(card.dataset.raioxValor) || 0);
+  const alvoBarra = Math.max(0, Math.min(100, Number(card.dataset.raioxBarra) || 0));
+  const percentual = card.dataset.raioxPercentual === 'true';
+  const movimentoReduzido = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+  const atualizar = (progresso) => {
+    const atual = Math.round(alvo * progresso);
+    if (numero) numero.textContent = `${atual.toLocaleString('pt-BR')}${percentual ? '%' : ''}`;
+    if (barra) barra.setAttribute('aria-valuenow', String(Math.round(alvoBarra * progresso)));
+    if (preenchimento) preenchimento.style.width = `${alvoBarra * progresso}%`;
+  };
+
+  if (movimentoReduzido || typeof IntersectionObserver === 'undefined') {
+    atualizar(1);
+    return;
+  }
+
+  const inicio = performance.now();
+  const duracao = 850;
+  const animar = (agora) => {
+    const progressoBruto = Math.min(1, (agora - inicio) / duracao);
+    const progressoSuave = 1 - ((1 - progressoBruto) ** 3);
+    atualizar(progressoSuave);
+    if (progressoBruto < 1) requestAnimationFrame(animar);
+    else atualizar(1);
+  };
+  requestAnimationFrame(animar);
+}
+
+function atualizarIndicadorRaioX(id, valor, detalhe, percentual = false, barra = null) {
+  const card = document.getElementById(id);
+  if (!card) return;
+  const numero = card.querySelector('.leitura-raiox-number');
+  const textoDetalhe = card.querySelector('.leitura-raiox-detail');
+  if (textoDetalhe) textoDetalhe.textContent = detalhe;
+
+  const alvo = Math.max(0, Math.round(Number(valor) || 0));
+  const alvoBarra = barra === null ? null : Math.max(0, Math.min(100, Math.round(Number(barra) || 0)));
+  const estado = `${alvo}:${percentual}:${alvoBarra}`;
+  if (card.dataset.raioxEstado === estado) return;
+
+  card.dataset.raioxEstado = estado;
+  card.dataset.raioxValor = String(alvo);
+  card.dataset.raioxPercentual = String(percentual);
+  card.dataset.raioxBarra = alvoBarra === null ? '0' : String(alvoBarra);
+  card.dataset.raioxAnimado = 'false';
+  if (numero) numero.textContent = percentual ? '0%' : '0';
+  const track = card.querySelector('.leitura-raiox-track');
+  if (track) track.setAttribute('aria-valuenow', '0');
+  const preenchimento = track?.querySelector('span');
+  if (preenchimento) preenchimento.style.width = '0%';
+
+  if (typeof IntersectionObserver === 'undefined' || window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    animarIndicadorRaioX(card);
+    return;
+  }
+  if (!leituraRaioXObserver) {
+    leituraRaioXObserver = new IntersectionObserver((entradas, observador) => {
+      entradas.forEach((entrada) => {
+        if (!entrada.isIntersecting) return;
+        observador.unobserve(entrada.target);
+        animarIndicadorRaioX(entrada.target);
+      });
+    }, { threshold: 0.25 });
+  }
+  leituraRaioXObserver.unobserve(card);
+  leituraRaioXObserver.observe(card);
+}
+
+function renderizarRaioXLeitura(lista) {
+  const normalizar = (valor) => String(valor || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[_-]+/g, ' ').trim();
+  const livros = lista.filter((item) => normalizar(item.tipo || 'quadrinho') === 'livro');
+  const hqs = lista.filter((item) => ['quadrinho', 'manga'].includes(normalizar(item.tipo || 'quadrinho')));
+  const contar = (itens, predicado) => itens.filter(predicado).length;
+  const status = (item) => normalizar(item.status || 'fila');
+
+  const atualizarCategoria = (itens, prefixo, rotulo) => {
+    const total = itens.length;
+    const lidos = contar(itens, (item) => status(item) === 'lido');
+    const naoLidos = contar(itens, (item) => ['fila', 'na fila', 'nao lido'].includes(status(item)));
+    const lendo = contar(itens, (item) => status(item) === 'lendo');
+    const percentual = (quantidade) => total ? Math.round((quantidade / total) * 100) : 0;
+
+    atualizarIndicadorRaioX(`leitura-raiox-${prefixo}-total`, total, `${total.toLocaleString('pt-BR')} ${total === 1 ? 'item cadastrado' : 'itens cadastrados'}`);
+    atualizarIndicadorRaioX(`leitura-raiox-${prefixo}-lidos`, percentual(lidos), `${lidos} de ${total} ${rotulo}`, true, percentual(lidos));
+    atualizarIndicadorRaioX(`leitura-raiox-${prefixo}-nao-lidos`, percentual(naoLidos), `${naoLidos} de ${total} ${rotulo}`, true, percentual(naoLidos));
+    atualizarIndicadorRaioX(`leitura-raiox-${prefixo}-lendo`, percentual(lendo), `${lendo} de ${total} ${rotulo}`, true, percentual(lendo));
+  };
+
+  atualizarCategoria(livros, 'livros', 'livros');
+  atualizarCategoria(hqs, 'hqs', 'HQs');
+}
+
 function renderizarEstatisticasLeitura(lista) {
-  const hqs = lista.filter((item) => String(item.tipo || '').toLowerCase() === 'quadrinho');
-  const livros = lista.filter((item) => String(item.tipo || '').toLowerCase() === 'livro');
-  document.getElementById('leitura-total-hqs').textContent = hqs.length;
-  document.getElementById('leitura-total-livros').textContent = livros.length;
-  document.getElementById('leitura-hqs-lidas').textContent = hqs.filter((item) => item.status === 'lido').length;
-  document.getElementById('leitura-livros-lidos').textContent = livros.filter((item) => item.status === 'lido').length;
+  const resumo = calcularResumoLeitura(lista);
+  document.getElementById('leitura-total-paginas').textContent = resumo.paginasLidas.toLocaleString('pt-BR');
+  document.getElementById('leitura-media-diaria').textContent = resumo.paginasPorDia > 0 ? `${resumo.paginasPorDia.toFixed(1).replace('.', ',')} pág./dia` : '—';
+  document.getElementById('leitura-obra-longa').textContent = resumo.obraMaisLonga?.titulo || '—';
+  document.getElementById('leitura-obra-longa-paginas').textContent = resumo.obraMaisLonga ? `${resumo.obraMaisLonga.paginas.toLocaleString('pt-BR')} páginas` : 'Maior número de páginas';
+  document.getElementById('leitura-nota-media').textContent = resumo.notaMedia === null ? '—' : `${resumo.notaMedia.toFixed(1).replace('.', ',')}/10`;
+  renderizarRaioXLeitura(lista);
 
   const statusConfig = [
     { chave: 'lido', rotulo: 'Lido' },
     { chave: 'lendo', rotulo: 'Lendo' },
-    { chave: 'fila', rotulo: 'Na Fila' }
+    { chave: 'fila', rotulo: 'Na Fila' },
+    { chave: 'abandonado', rotulo: 'Abandonado' }
   ];
   const statusDados = statusConfig.map(({ chave }) => lista.filter((item) => String(item.status || 'fila').toLowerCase() === chave).length);
   const editorasMap = new Map();
@@ -4809,17 +5047,17 @@ function renderizarEstatisticasLeitura(lista) {
     const editora = String(item.editora || '').trim() || 'Outras';
     editorasMap.set(editora, (editorasMap.get(editora) || 0) + 1);
   });
-  const editorasOrdenadas = [...editorasMap.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
-
-  const contagemPersonagens = new Map();
-  lista.forEach((item) => {
-    const personagem = String(item.personagem || '').trim() || 'Sem personagem';
-    contagemPersonagens.set(personagem, (contagemPersonagens.get(personagem) || 0) + 1);
-  });
-  const personagensOrdenados = [...contagemPersonagens.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+  const editorasOrdenadas = [...editorasMap.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], 'pt-BR')).slice(0, 10);
+  const obrasMaisLongas = lista.filter((item) => Number(item.paginas) > 0)
+    .sort((a, b) => Number(b.paginas) - Number(a.paginas))
+    .slice(0, 10);
   if (leituraStatusChart) leituraStatusChart.destroy();
   if (leituraEditoraChart) leituraEditoraChart.destroy();
   if (leituraPersonagensChart) leituraPersonagensChart.destroy();
+  leituraStatusChart = null;
+  leituraEditoraChart = null;
+  leituraPersonagensChart = null;
+  if (leituraTabAtiva !== 'estatisticas' || document.getElementById('sec-quadrinhos')?.classList.contains('escondido') || typeof Chart === 'undefined') return;
 
   const contextoStatus = document.getElementById('graficoLeituraStatus')?.getContext('2d');
   if (contextoStatus) {
@@ -4827,12 +5065,12 @@ function renderizarEstatisticasLeitura(lista) {
       type: 'doughnut',
       data: {
         labels: statusConfig.map(({ rotulo }) => rotulo),
-        datasets: [{ data: statusDados, backgroundColor: ['#22c55e', '#3b82f6', '#f59e0b'], borderWidth: 0 }]
+        datasets: [{ data: statusDados, backgroundColor: ['#34d399', '#60a5fa', '#fbbf24', '#f87171'], borderWidth: 0, hoverOffset: 8 }]
       },
       options: {
         responsive: true,
         maintainAspectRatio: false,
-        plugins: { legend: { labels: { color: '#e5e7eb' } } }
+        plugins: { legend: { position: 'bottom', labels: { color: '#e5e7eb', padding: 18 } } }
       }
     });
   }
@@ -4843,25 +5081,29 @@ function renderizarEstatisticasLeitura(lista) {
       type: 'bar',
       data: {
         labels: editorasOrdenadas.map(([nome]) => nome),
-        datasets: [{ label: 'Obras', data: editorasOrdenadas.map(([, total]) => total), backgroundColor: '#3b82f6', borderRadius: 6 }]
+        datasets: [{ label: 'Obras', data: editorasOrdenadas.map(([, total]) => total), backgroundColor: '#c19a5b', borderRadius: 7, barThickness: 18 }]
       },
       options: {
+        indexAxis: 'y',
         responsive: true,
         maintainAspectRatio: false,
         scales: {
-          x: { ticks: { color: '#e5e7eb', autoSkip: false, maxRotation: 35, minRotation: 0 }, grid: { display: false } },
-          y: { beginAtZero: true, ticks: { color: '#e5e7eb', precision: 0 }, grid: { color: 'rgba(255,255,255,0.08)' } }
+          x: { beginAtZero: true, ticks: { color: '#e5e7eb', precision: 0 }, grid: { color: 'rgba(255,255,255,0.08)' } },
+          y: { ticks: { color: '#e5e7eb', autoSkip: false }, grid: { display: false } }
         },
         plugins: { legend: { display: false } }
       }
     });
   }
 
-  const contextoPersonagens = document.getElementById('graficoLeituraPersonagens')?.getContext('2d');
-  if (contextoPersonagens) {
-    leituraPersonagensChart = new Chart(contextoPersonagens, {
+  const contextoPaginas = document.getElementById('graficoLeituraPersonagens')?.getContext('2d');
+  if (contextoPaginas) {
+    leituraPersonagensChart = new Chart(contextoPaginas, {
       type: 'bar',
-      data: { labels: personagensOrdenados.map(([nome]) => nome), datasets: [{ label: 'Obras', data: personagensOrdenados.map(([, total]) => total), backgroundColor: '#3b82f6', borderRadius: 6, barThickness: 22 }] },
+      data: {
+        labels: obrasMaisLongas.map((item) => item.titulo || 'Sem título'),
+        datasets: [{ label: 'Páginas', data: obrasMaisLongas.map((item) => Number(item.paginas)), backgroundColor: '#60a5fa', borderRadius: 7, barThickness: 18 }]
+      },
       options: {
         indexAxis: 'y',
         responsive: true,
@@ -4869,7 +5111,7 @@ function renderizarEstatisticasLeitura(lista) {
         layout: { padding: { left: 8, right: 12, top: 8, bottom: 8 } },
         scales: {
           x: { beginAtZero: true, ticks: { color: '#e5e7eb', precision: 0 }, grid: { color: 'rgba(255,255,255,0.08)' } },
-          y: { ticks: { color: '#e5e7eb', autoSkip: false, callback: (valor) => { const label = personagensOrdenados[valor]?.[0] || ''; return label.length > 22 ? [label.slice(0, 20) + '…'] : label; } }, grid: { display: false } }
+          y: { ticks: { color: '#e5e7eb', autoSkip: false, callback: (valor) => { const label = obrasMaisLongas[valor]?.titulo || ''; return label.length > 24 ? `${label.slice(0, 22)}…` : label; } }, grid: { display: false } }
         },
         plugins: { legend: { display: false } }
       }
@@ -4877,15 +5119,203 @@ function renderizarEstatisticasLeitura(lista) {
   }
 }
 
+function renderizarLeituras() {
+  renderizarEstanteFiltrada();
+  renderizarEstatisticasLeitura(quadrinhosLista);
+  renderizarLeiturasEmAndamento(quadrinhosLista);
+}
+
+function ativarAbaLeitura(aba) {
+  leituraTabAtiva = aba;
+  document.querySelectorAll('[data-leitura-tab]').forEach((botao) => {
+    const ativo = botao.dataset.leituraTab === aba;
+    botao.classList.toggle('active', ativo);
+    botao.setAttribute('aria-selected', String(ativo));
+  });
+  document.querySelectorAll('.leitura-panel').forEach((painel) => {
+    const ativo = painel.id === `leitura-panel-${aba}` || (aba === 'estatisticas' && painel.id === 'leitura-estatisticas');
+    painel.classList.toggle('escondido', !ativo);
+    painel.hidden = !ativo;
+  });
+  if (aba === 'estatisticas') renderizarEstatisticasLeitura(quadrinhosLista);
+}
+
+function abrirModalLeitura() {
+  const overlay = document.getElementById('leitura-modal-overlay');
+  overlay.classList.remove('escondido');
+  document.getElementById('leitura-busca-api').focus();
+}
+
+function fecharModalLeitura() {
+  document.getElementById('leitura-modal-overlay').classList.add('escondido');
+  document.getElementById('leitura-resultados-api').innerHTML = '';
+  document.getElementById('leitura-busca-api').setAttribute('aria-expanded', 'false');
+  document.getElementById('leitura-busca-api-status').textContent = '';
+  clearTimeout(quadrinhosBuscaTimer);
+  quadrinhosBuscaController?.abort();
+  quadrinhosBuscaController = null;
+  quadrinhosResultadosBusca.clear();
+}
+
+function limparResultadosBuscaLeitura(mensagem = '') {
+  document.getElementById('leitura-resultados-api').innerHTML = '';
+  document.getElementById('leitura-busca-api').setAttribute('aria-expanded', 'false');
+  document.getElementById('leitura-busca-api-status').textContent = mensagem;
+  quadrinhosResultadosBusca.clear();
+}
+
+function classificarTipoResultadoLeitura(categorias, titulo) {
+  const texto = `${categorias || ''} ${titulo || ''}`.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLocaleLowerCase('pt-BR');
+  if (texto.includes('manga')) return 'manga';
+  if (texto.includes('comic') || texto.includes('graphic novel') || texto.includes('quadrinho')) return 'quadrinho';
+  return 'livro';
+}
+
+function normalizarCapaResultado(url) {
+  const capa = String(url || '')
+    .replace(/^http:/i, 'https:')
+    .replace(/([?&])zoom=\d+/i, '$1zoom=0');
+  return /^https:\/\//i.test(capa) ? capa : '';
+}
+
+function limparTextoCatalogo(valor) {
+  return String(valor || '').replace(/[\u0000-\u001f\u007f-\u009f]/g, '').replace(/\s+/g, ' ').trim();
+}
+
+async function buscarGoogleBooks(termo, signal) {
+  const parametros = new URLSearchParams({ q: termo, maxResults: '8', printType: 'books' });
+  const resposta = await fetch(`https://www.googleapis.com/books/v1/volumes?${parametros.toString()}`, { signal });
+  if (!resposta.ok) throw new Error(`Google Books respondeu com status ${resposta.status}.`);
+  const dados = await resposta.json();
+  return (dados.items || []).map((resultado) => {
+    const volume = resultado.volumeInfo || {};
+    const categorias = limparTextoCatalogo((volume.categories || []).join(' / '));
+    const imagem = volume.imageLinks?.extraLarge || volume.imageLinks?.large || volume.imageLinks?.medium || volume.imageLinks?.thumbnail;
+    return {
+      titulo: limparTextoCatalogo(volume.title),
+      autor: limparTextoCatalogo((volume.authors || []).join(', ')),
+      editora: limparTextoCatalogo(volume.publisher),
+      paginas: Number(volume.pageCount) || 0,
+      capa: normalizarCapaResultado(imagem),
+      categorias,
+      tipo: classificarTipoResultadoLeitura(categorias, volume.title),
+      origem: 'Google Books'
+    };
+  }).filter((resultado) => resultado.titulo);
+}
+
+async function buscarOpenLibrary(termo, signal) {
+  const parametros = new URLSearchParams({
+    title: termo,
+    limit: '8',
+    fields: 'title,author_name,publisher,number_of_pages_median,cover_i,subject,isbn'
+  });
+  const resposta = await fetch(`https://openlibrary.org/search.json?${parametros.toString()}`, { signal });
+  if (!resposta.ok) throw new Error(`Open Library respondeu com status ${resposta.status}.`);
+  const dados = await resposta.json();
+  return (dados.docs || []).map((resultado) => {
+    const categorias = limparTextoCatalogo((resultado.subject || []).slice(0, 8).join(' / '));
+    const capa = resultado.cover_i
+      ? `https://covers.openlibrary.org/b/id/${encodeURIComponent(resultado.cover_i)}-L.jpg`
+      : resultado.isbn?.[0] ? `https://covers.openlibrary.org/b/isbn/${encodeURIComponent(resultado.isbn[0])}-L.jpg` : '';
+    return {
+      titulo: limparTextoCatalogo(resultado.title),
+      autor: limparTextoCatalogo((resultado.author_name || []).slice(0, 2).join(', ')),
+      editora: limparTextoCatalogo((resultado.publisher || []).slice(0, 1).join('')),
+      paginas: Number(resultado.number_of_pages_median) || 0,
+      capa: normalizarCapaResultado(capa),
+      categorias,
+      tipo: classificarTipoResultadoLeitura(categorias, resultado.title),
+      origem: 'Open Library'
+    };
+  }).filter((resultado) => resultado.titulo);
+}
+
+async function buscarObrasLeitura(termo, signal) {
+  let erroGoogle;
+  try {
+    const resultadosGoogle = await buscarGoogleBooks(termo, signal);
+    if (resultadosGoogle.length) return resultadosGoogle;
+  } catch (erro) {
+    if (signal.aborted) throw erro;
+    erroGoogle = erro;
+  }
+  try {
+    const resultadosOpenLibrary = await buscarOpenLibrary(termo, signal);
+    if (resultadosOpenLibrary.length) return resultadosOpenLibrary;
+    if (erroGoogle) throw erroGoogle;
+    return [];
+  } catch (erro) {
+    if (signal.aborted) throw erro;
+    console.error('Falha ao buscar obras no Google Books e Open Library:', erroGoogle || erro);
+    throw new Error('Não foi possível consultar os catálogos agora. Você ainda pode preencher os campos manualmente.');
+  }
+}
+
+function renderizarResultadosBuscaLeitura(resultados) {
+  const container = document.getElementById('leitura-resultados-api');
+  quadrinhosResultadosBusca = new Map(resultados.map((resultado, indice) => [String(indice), resultado]));
+  container.innerHTML = resultados.map((resultado, indice) => `
+    <button type="button" class="leitura-api-result" role="option" aria-selected="false" data-leitura-resultado="${indice}">
+      <span class="leitura-api-cover">${resultado.capa ? `<img src="${escaparHtml(resultado.capa)}" alt="" loading="lazy" onerror="this.hidden=true">` : '📖'}</span>
+      <span class="leitura-api-copy"><strong>${escaparHtml(resultado.titulo)}</strong><small>${escaparHtml(resultado.autor || 'Autor não informado')} · ${escaparHtml(resultado.editora || 'Editora não informada')}</small></span>
+      <span class="leitura-api-provider">${escaparHtml(resultado.origem)}</span>
+    </button>
+  `).join('');
+  document.getElementById('leitura-busca-api').setAttribute('aria-expanded', String(resultados.length > 0));
+}
+
+function selecionarResultadoBuscaLeitura(chave) {
+  const resultado = quadrinhosResultadosBusca.get(String(chave));
+  if (!resultado) return;
+  document.getElementById('quadrinho-titulo').value = resultado.titulo;
+  document.getElementById('quadrinho-autor').value = resultado.autor;
+  document.getElementById('quadrinho-editora').value = resultado.editora;
+  document.getElementById('quadrinho-paginas').value = resultado.paginas || '';
+  document.getElementById('quadrinho-pagina-atual').value = '0';
+  document.getElementById('quadrinho-capa').value = resultado.capa;
+  document.getElementById('quadrinho-tipo').value = resultado.tipo;
+  document.getElementById('quadrinho-tipo').dispatchEvent(new Event('change', { bubbles: true }));
+  limparResultadosBuscaLeitura(`Dados preenchidos por ${resultado.origem}; você pode editar qualquer campo.`);
+  document.getElementById('quadrinho-titulo').focus();
+}
+
+async function atualizarPaginaLeitura(id, paginaDesejada) {
+  const obra = quadrinhosLista.find((item) => item.id === id);
+  if (!obra) return;
+  const obraAnterior = obra;
+  const total = Math.max(0, Number(obra.paginas) || 0);
+  const pagina = Math.max(0, Math.floor(Number(paginaDesejada) || 0));
+  const paginaAtual = total > 0 ? Math.min(total, pagina) : pagina;
+  const paginaAnterior = obterPaginaAtualLeitura(obra);
+  if (paginaAtual === paginaAnterior) {
+    mostrarToast('A página atual não mudou.', 'erro');
+    return;
+  }
+  quadrinhosLista = quadrinhosLista.map((item) => item.id === id ? { ...item, paginaAtual, atualizadoEm: new Date().toISOString() } : item);
+  renderizarLeituras();
+  try {
+    await updateDoc(doc(db, 'quadrinhos', id), { paginaAtual, atualizadoEm: new Date().toISOString() });
+    mostrarToast(`Progresso atualizado para a página ${paginaAtual}.`);
+  } catch (erro) {
+    console.error('Falha ao atualizar o progresso da leitura:', erro);
+    quadrinhosLista = quadrinhosLista.map((item) => item.id === id ? obraAnterior : item);
+    renderizarLeituras();
+    mostrarToast('Não foi possível salvar o progresso.', 'erro');
+  }
+}
+
 function carregarQuadrinhosLivros() {
   if (!usuarioAtual) return;
-  if (quadrinhosUnsubscribe) return;
+  if (quadrinhosUnsubscribe) {
+    renderizarLeituras();
+    return;
+  }
   const consulta = query(collection(db, 'quadrinhos'), where('userId', '==', usuarioAtual.uid));
   quadrinhosUnsubscribe = onSnapshot(consulta, (snapshot) => {
     quadrinhosLista = snapshot.docs.map((item) => ({ id: item.id, ...item.data() }))
       .sort((a, b) => new Date(b.atualizadoEm || b.criadoEm || 0) - new Date(a.atualizadoEm || a.criadoEm || 0));
-    renderizarQuadrinhosLivros(quadrinhosLista);
-    renderizarEstatisticasLeitura(quadrinhosLista);
+    renderizarLeituras();
   }, (erro) => {
     console.error('Erro ao acompanhar quadrinhos:', erro);
     mostrarToast('Não foi possível atualizar as obras.', 'erro');
@@ -4896,80 +5326,220 @@ function preencherFormularioLeitura(item) {
   document.getElementById('quadrinho-id').value = item.id || '';
   document.getElementById('quadrinho-tipo').value = item.tipo || 'quadrinho';
   document.getElementById('quadrinho-titulo').value = item.titulo || '';
+  document.getElementById('quadrinho-autor').value = item.autor || '';
   document.getElementById('quadrinho-editora').value = item.editora || '';
   document.getElementById('quadrinho-personagem').value = item.personagem || '';
   document.getElementById('quadrinho-status').value = item.status || 'fila';
   document.getElementById('quadrinho-nota').value = item.nota ?? '';
   document.getElementById('quadrinho-paginas').value = item.paginas ?? '';
+  document.getElementById('quadrinho-pagina-atual').value = obterPaginaAtualLeitura(item);
   document.getElementById('quadrinho-inicio').value = item.dataInicio || '';
   document.getElementById('quadrinho-conclusao').value = item.dataConclusao || '';
   document.getElementById('quadrinho-capa').value = item.capa?.startsWith('data:') ? '' : item.capa || '';
   document.getElementById('quadrinho-obs').value = item.observacoes || '';
+  document.getElementById('leitura-form-titulo').textContent = 'Editar item';
   document.getElementById('campos-hq').classList.toggle('escondido', item.tipo === 'livro');
 }
 
 document.getElementById('btn-novo-quadrinho')?.addEventListener('click', () => {
-  document.getElementById('form-quadrinho').reset();
+  const formulario = document.getElementById('form-quadrinho');
+  formulario.reset();
   document.getElementById('quadrinho-id').value = '';
   document.getElementById('quadrinho-inicio').value = new Date().toISOString().slice(0, 16);
   document.getElementById('quadrinho-conclusao').value = '';
-  document.getElementById('campos-hq').classList.remove('escondido');
-  controlarFormularioRecolhivel('form-quadrinho', true);
-  document.getElementById('quadrinho-titulo').focus();
+  document.getElementById('quadrinho-pagina-atual').value = '0';
+  document.getElementById('leitura-form-titulo').textContent = 'Novo item';
+  document.getElementById('quadrinho-tipo').dispatchEvent(new Event('change', { bubbles: true }));
+  limparResultadosBuscaLeitura();
+  document.getElementById('leitura-busca-api').value = '';
+  abrirModalLeitura();
 });
 document.getElementById('quadrinho-tipo')?.addEventListener('change', (event) => document.getElementById('campos-hq').classList.toggle('escondido', event.target.value === 'livro'));
 document.getElementById('quadrinho-status')?.addEventListener('change', (event) => {
   const conclusao = document.getElementById('quadrinho-conclusao');
-  if (event.target.value === 'lido' && conclusao) conclusao.value = new Date().toISOString().slice(0, 16);
+  if (event.target.value === 'lido') {
+    if (conclusao && !conclusao.value) conclusao.value = new Date().toISOString().slice(0, 16);
+    const total = Number(document.getElementById('quadrinho-paginas').value) || 0;
+    if (total) document.getElementById('quadrinho-pagina-atual').value = total;
+  }
 });
-document.getElementById('btn-cancelar-quadrinho')?.addEventListener('click', () => controlarFormularioRecolhivel('form-quadrinho', false));
+document.getElementById('quadrinho-paginas')?.addEventListener('input', () => {
+  const status = document.getElementById('quadrinho-status').value;
+  const total = Number(document.getElementById('quadrinho-paginas').value) || 0;
+  const paginaAtual = document.getElementById('quadrinho-pagina-atual');
+  paginaAtual.max = total || '';
+  if (status === 'lido' && total) paginaAtual.value = total;
+  else if (total && Number(paginaAtual.value) > total) paginaAtual.value = total;
+});
+document.getElementById('quadrinho-pagina-atual')?.addEventListener('input', (event) => {
+  const total = Number(document.getElementById('quadrinho-paginas').value) || 0;
+  if (total && Number(event.currentTarget.value) > total) event.currentTarget.value = total;
+});
+
+document.getElementById('btn-cancelar-quadrinho')?.addEventListener('click', fecharModalLeitura);
+document.getElementById('btn-fechar-quadrinho')?.addEventListener('click', fecharModalLeitura);
+document.getElementById('leitura-modal-overlay')?.addEventListener('click', (event) => {
+  if (event.target === event.currentTarget) fecharModalLeitura();
+});
+document.addEventListener('keydown', (event) => {
+  const overlay = document.getElementById('leitura-modal-overlay');
+  if (event.key === 'Escape' && overlay && !overlay.classList.contains('escondido')) fecharModalLeitura();
+});
+document.querySelectorAll('[data-leitura-tab]').forEach((botao) => botao.addEventListener('click', () => {
+  ativarAbaLeitura(botao.dataset.leituraTab);
+}));
+document.getElementById('leitura-busca')?.addEventListener('input', () => {
+  quadrinhosPagina = 1;
+  renderizarEstanteFiltrada();
+});
+['leitura-filtro-tipo', 'leitura-filtro-status', 'leitura-filtro-editora', 'leitura-ordenacao'].forEach((id) => {
+  document.getElementById(id)?.addEventListener('change', () => {
+    quadrinhosPagina = 1;
+    renderizarEstanteFiltrada();
+  });
+});
+document.getElementById('leitura-busca-api')?.addEventListener('input', (event) => {
+  const termo = event.currentTarget.value.trim();
+  clearTimeout(quadrinhosBuscaTimer);
+  quadrinhosBuscaController?.abort();
+  quadrinhosBuscaController = null;
+  if (termo.length < 2) {
+    limparResultadosBuscaLeitura();
+    return;
+  }
+  limparResultadosBuscaLeitura('Buscando sugestões...');
+  quadrinhosBuscaTimer = setTimeout(async () => {
+    const controller = new AbortController();
+    quadrinhosBuscaController = controller;
+    try {
+      const resultados = await buscarObrasLeitura(termo, controller.signal);
+      if (controller.signal.aborted) return;
+      if (!resultados.length) {
+        limparResultadosBuscaLeitura('Nenhum resultado. Tente outro termo ou preencha manualmente.');
+        return;
+      }
+      renderizarResultadosBuscaLeitura(resultados);
+      document.getElementById('leitura-busca-api-status').textContent = `${resultados.length} sugestões encontradas`;
+    } catch (erro) {
+      if (controller.signal.aborted) return;
+      limparResultadosBuscaLeitura(erro.message || 'Falha ao buscar obras.');
+    }
+  }, 320);
+});
+document.getElementById('leitura-busca-api')?.addEventListener('keydown', (event) => {
+  if (event.key !== 'Enter' || quadrinhosResultadosBusca.size === 0) return;
+  event.preventDefault();
+  selecionarResultadoBuscaLeitura(quadrinhosResultadosBusca.keys().next().value);
+});
+document.getElementById('leitura-resultados-api')?.addEventListener('click', (event) => {
+  const resultado = event.target.closest('[data-leitura-resultado]');
+  if (resultado) selecionarResultadoBuscaLeitura(resultado.dataset.leituraResultado);
+});
+
 document.getElementById('btn-pagina-quadrinhos-anterior')?.addEventListener('click', () => {
   quadrinhosPagina = Math.max(1, quadrinhosPagina - 1);
-  renderizarQuadrinhosLivros(quadrinhosLista);
+  renderizarEstanteFiltrada();
 });
 document.getElementById('btn-pagina-quadrinhos-proxima')?.addEventListener('click', () => {
   quadrinhosPagina += 1;
-  renderizarQuadrinhosLivros(quadrinhosLista);
-});
-document.getElementById('btn-toggle-estatisticas-leitura')?.addEventListener('click', () => {
-  const painel = document.getElementById('leitura-estatisticas');
-  const aberto = painel.classList.toggle('escondido') === false;
-  document.getElementById('btn-toggle-estatisticas-leitura').textContent = aberto ? 'Ocultar Estatísticas & Gráficos' : 'Ver Estatísticas & Gráficos 📊';
-  if (aberto) renderizarEstatisticasLeitura(quadrinhosLista);
+  renderizarEstanteFiltrada();
 });
 document.getElementById('form-quadrinho')?.addEventListener('submit', async (event) => {
   event.preventDefault();
+  const formulario = event.currentTarget;
+  const botaoSalvar = formulario.querySelector('button[type="submit"]');
   const id = document.getElementById('quadrinho-id').value;
   const tipo = document.getElementById('quadrinho-tipo').value;
   const titulo = document.getElementById('quadrinho-titulo').value.trim();
   const dataInicio = document.getElementById('quadrinho-inicio').value || new Date().toISOString().slice(0, 16);
-  let dataConclusao = document.getElementById('quadrinho-conclusao').value;
   const status = document.getElementById('quadrinho-status').value;
+  const paginas = Math.max(0, Number(document.getElementById('quadrinho-paginas').value) || 0);
+  let paginaAtual = Math.max(0, Number(document.getElementById('quadrinho-pagina-atual').value) || 0);
+  let dataConclusao = document.getElementById('quadrinho-conclusao').value;
   if (!titulo) return mostrarToast('Informe o título da obra.', 'erro');
-  let anterior = {};
-  if (id) anterior = (await getDoc(doc(db, 'quadrinhos', id))).data() || {};
-  if (status === 'lido' && !dataConclusao) dataConclusao = new Date().toISOString().slice(0, 16);
-  const capaArquivo = await lerArquivoComoDataUrl(document.getElementById('quadrinho-arquivo'));
-  const tempo = status === 'lido' ? calcularTempoLeitura(dataInicio, dataConclusao) : null;
-  const dados = { tipo, titulo, status, nota: Number(document.getElementById('quadrinho-nota').value) || 0, paginas: Number(document.getElementById('quadrinho-paginas').value) || 0, capa: capaArquivo || document.getElementById('quadrinho-capa').value.trim(), dataInicio, dataConclusao, duracaoSegundos: tempo?.segundosTotais || 0, tempoLeituraTexto: tempo?.texto || '', editora: tipo === 'quadrinho' ? document.getElementById('quadrinho-editora').value.trim() : '', personagem: tipo === 'quadrinho' ? document.getElementById('quadrinho-personagem').value.trim() : '', observacoes: document.getElementById('quadrinho-obs').value.trim(), userId: usuarioAtual.uid, atualizadoEm: new Date().toISOString() };
-  if (id) {
-    await updateDoc(doc(db, 'quadrinhos', id), dados);
-  } else {
-    const novo = await addDoc(collection(db, 'quadrinhos'), { ...dados, criadoEm: new Date().toISOString() });
+  if (paginas > 0) paginaAtual = Math.min(paginas, paginaAtual);
+  if (status === 'lido') {
+    if (!dataConclusao) dataConclusao = new Date().toISOString().slice(0, 16);
+    if (paginas > 0) paginaAtual = paginas;
   }
-  controlarFormularioRecolhivel('form-quadrinho', false);
-  await carregarQuadrinhosLivros();
+  botaoSalvar.disabled = true;
+  try {
+    const capaArquivo = await lerArquivoComoDataUrl(document.getElementById('quadrinho-arquivo'));
+    const tempo = status === 'lido' ? calcularTempoLeitura(dataInicio, dataConclusao) : null;
+    const obraExistente = id ? quadrinhosLista.find((item) => item.id === id) : null;
+    const capaManual = document.getElementById('quadrinho-capa').value.trim();
+    const dados = {
+      tipo,
+      titulo,
+      autor: document.getElementById('quadrinho-autor').value.trim(),
+      status,
+      nota: Number(document.getElementById('quadrinho-nota').value) || 0,
+      paginas,
+      paginaAtual,
+      capa: capaArquivo || capaManual || obraExistente?.capa || '',
+      dataInicio,
+      dataConclusao,
+      duracaoSegundos: tempo?.segundosTotais || 0,
+      tempoLeituraTexto: tempo?.texto || '',
+      editora: document.getElementById('quadrinho-editora').value.trim(),
+      personagem: document.getElementById('quadrinho-personagem').value.trim(),
+      observacoes: document.getElementById('quadrinho-obs').value.trim(),
+      userId: usuarioAtual.uid,
+      atualizadoEm: new Date().toISOString()
+    };
+    if (id) {
+      await updateDoc(doc(db, 'quadrinhos', id), dados);
+    } else {
+      await addDoc(collection(db, 'quadrinhos'), { ...dados, criadoEm: new Date().toISOString() });
+    }
+    fecharModalLeitura();
+    mostrarToast(id ? 'Item atualizado na estante.' : 'Item adicionado à estante.');
+  } catch (erro) {
+    console.error('Falha ao salvar item de leitura:', erro);
+    mostrarToast('Não foi possível salvar este item.', 'erro');
+  } finally {
+    botaoSalvar.disabled = false;
+  }
 });
-document.getElementById('lista-quadrinhos')?.addEventListener('click', async (event) => {
+document.getElementById('sec-quadrinhos')?.addEventListener('click', async (event) => {
+  const adicionarPaginas = event.target.closest('[data-leitura-add-pages]');
+  const definirPagina = event.target.closest('[data-leitura-update-page]');
   const editar = event.target.closest('[data-leitura-editar]');
   const excluir = event.target.closest('[data-leitura-excluir]');
+  if (adicionarPaginas || definirPagina) {
+    const id = adicionarPaginas?.dataset.leituraAddPages || definirPagina.dataset.leituraUpdatePage;
+    const obra = quadrinhosLista.find((item) => item.id === id);
+    if (!obra) return;
+    let pagina = obterPaginaAtualLeitura(obra);
+    if (adicionarPaginas) pagina += 10;
+    else {
+      const resposta = prompt(`Qual é a página atual de “${obra.titulo}”?`, String(pagina));
+      if (resposta === null) return;
+      if (!/^\d+$/.test(resposta.trim())) return mostrarToast('Informe um número de página válido.', 'erro');
+      pagina = Number(resposta);
+    }
+    await atualizarPaginaLeitura(id, pagina);
+    return;
+  }
   if (editar) {
-    const item = await getDoc(doc(db, 'quadrinhos', editar.dataset.leituraEditar));
-    if (item.exists()) { preencherFormularioLeitura({ id: item.id, ...item.data() }); controlarFormularioRecolhivel('form-quadrinho', true); }
+    const obra = quadrinhosLista.find((item) => item.id === editar.dataset.leituraEditar);
+    if (!obra) return;
+    document.getElementById('form-quadrinho').reset();
+    preencherFormularioLeitura(obra);
+    limparResultadosBuscaLeitura();
+    document.getElementById('leitura-busca-api').value = '';
+    abrirModalLeitura();
+    document.getElementById('quadrinho-titulo').focus();
+    return;
   }
   if (excluir && confirm('Excluir esta obra?')) {
-    await deleteDoc(doc(db, 'quadrinhos', excluir.dataset.leituraExcluir));
-    await carregarQuadrinhosLivros();
+    try {
+      await deleteDoc(doc(db, 'quadrinhos', excluir.dataset.leituraExcluir));
+      mostrarToast('Item removido da estante.');
+    } catch (erro) {
+      console.error('Falha ao excluir item da biblioteca:', erro);
+      mostrarToast('Não foi possível excluir este item.', 'erro');
+    }
   }
 });
 

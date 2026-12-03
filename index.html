@@ -796,98 +796,235 @@
             <div class="secao-cabecalho">
                 <div>
                     <h2>Quadrinhos &amp; Livros</h2>
-                    <p class="secao-subtitulo">Sua biblioteca de leituras</p>
+                    <p class="secao-subtitulo">Sua biblioteca pessoal, organizada para acompanhar cada leitura.</p>
                 </div>
-                <button id="btn-novo-quadrinho" class="btn-primario btn-sm">Novo Item</button>
+                <button id="btn-novo-quadrinho" type="button" class="btn-primario btn-sm">+ Novo Item</button>
             </div>
 
-            <form id="form-quadrinho" class="glass-form form-recolhivel escondido">
-                <input type="hidden" id="quadrinho-id">
-                <div class="grupo-campo">
-                    <label for="quadrinho-tipo">Tipo</label>
-                    <select id="quadrinho-tipo">
-                        <option value="quadrinho">Quadrinho</option>
-                        <option value="livro">Livro</option>
+            <div class="leitura-tabs" role="tablist" aria-label="Seções da biblioteca">
+                <button type="button" class="leitura-tab active" role="tab" id="leitura-tab-estante" aria-controls="leitura-panel-estante" aria-selected="true" data-leitura-tab="estante">Minha Estante</button>
+                <button type="button" class="leitura-tab" role="tab" id="leitura-tab-agora" aria-controls="leitura-panel-agora" aria-selected="false" data-leitura-tab="agora">Lendo Agora</button>
+                <button type="button" class="leitura-tab" role="tab" id="leitura-tab-estatisticas" aria-controls="leitura-estatisticas" aria-selected="false" data-leitura-tab="estatisticas">Estatísticas de Leitura</button>
+            </div>
+
+            <section id="leitura-panel-estante" class="leitura-panel" role="tabpanel" aria-labelledby="leitura-tab-estante">
+                <div class="leitura-filtros" aria-label="Pesquisar e filtrar a estante">
+                    <label class="sr-only" for="leitura-busca">Buscar na estante</label>
+                    <input id="leitura-busca" type="search" placeholder="Buscar título, autor, série ou editora...">
+                    <label class="sr-only" for="leitura-filtro-tipo">Filtrar por tipo</label>
+                    <select id="leitura-filtro-tipo" aria-label="Filtrar por tipo">
+                        <option value="todos">Todos os tipos</option>
+                        <option value="livro">Livros</option>
+                        <option value="quadrinho">Quadrinhos</option>
+                        <option value="manga">Mangás</option>
+                    </select>
+                    <label class="sr-only" for="leitura-filtro-status">Filtrar por status</label>
+                    <select id="leitura-filtro-status" aria-label="Filtrar por status">
+                        <option value="todos">Todos os status</option>
+                        <option value="lendo">Lendo</option>
+                        <option value="lido">Lido</option>
+                        <option value="fila">Na Fila</option>
+                        <option value="abandonado">Abandonado</option>
+                    </select>
+                    <label class="sr-only" for="leitura-filtro-editora">Filtrar por editora</label>
+                    <select id="leitura-filtro-editora" aria-label="Filtrar por editora">
+                        <option value="todas">Todas as editoras</option>
+                    </select>
+                    <label class="sr-only" for="leitura-ordenacao">Ordenar estante</label>
+                    <select id="leitura-ordenacao" aria-label="Ordenar estante">
+                        <option value="recentes">Mais recentes</option>
+                        <option value="nota">Melhor nota</option>
+                        <option value="paginas">Mais páginas</option>
                     </select>
                 </div>
-                <div class="grupo-campo">
-                    <label for="quadrinho-titulo">Nome / Título *</label>
-                    <input type="text" id="quadrinho-titulo" required>
+                <div id="lista-quadrinhos" class="leitura-estante-grid"></div>
+                <div id="paginacao-quadrinhos" class="controles-paginacao">
+                    <button type="button" id="btn-pagina-quadrinhos-anterior" class="btn-secundario">Anterior</button>
+                    <span id="info-pagina-quadrinhos" class="info-pag">Página 1 de 1</span>
+                    <button type="button" id="btn-pagina-quadrinhos-proxima" class="btn-secundario">Próxima</button>
                 </div>
-                <div id="campos-hq" class="grid-form-2col">
-                    <div class="grupo-campo">
-                        <label for="quadrinho-editora">Marca / Editora</label>
-                        <input type="text" id="quadrinho-editora" placeholder="Marvel, DC, Panini...">
+            </section>
+
+            <section id="leitura-panel-agora" class="leitura-panel escondido" role="tabpanel" aria-labelledby="leitura-tab-agora" hidden>
+                <div class="leitura-section-heading">
+                    <div><span class="leitura-kicker">Seu ritmo, capítulo a capítulo</span><h3>Leituras em andamento</h3></div>
+                    <p>Atualize sua página atual e acompanhe uma previsão baseada no seu ritmo médio.</p>
+                </div>
+                <div id="lista-leitura-agora" class="leitura-agora-grid"></div>
+            </section>
+
+            <section id="leitura-estatisticas" class="leitura-estatisticas leitura-panel escondido" role="tabpanel" aria-labelledby="leitura-tab-estatisticas" hidden>
+                <div class="leitura-section-heading">
+                    <div><span class="leitura-kicker">Sua jornada de leitura</span><h3>Estatísticas de Leitura</h3></div>
+                    <p>Indicadores do progresso registrado na sua biblioteca.</p>
+                </div>
+                <div class="leitura-bi-grid">
+                    <article class="leitura-bi-card leitura-bi-pages"><span>Total de páginas lidas</span><strong id="leitura-total-paginas">0</strong><small>Concluídas e progresso atual</small></article>
+                    <article class="leitura-bi-card"><span>Média de páginas por dia</span><strong id="leitura-media-diaria">—</strong><small>Desde a primeira leitura registrada</small></article>
+                    <article class="leitura-bi-card"><span>Obra mais longa</span><strong id="leitura-obra-longa">—</strong><small id="leitura-obra-longa-paginas">Maior número de páginas</small></article>
+                    <article class="leitura-bi-card"><span>Nota média</span><strong id="leitura-nota-media">—</strong><small>Entre obras avaliadas</small></article>
+                </div>
+                <section class="leitura-raiox" aria-labelledby="leitura-raiox-titulo">
+                    <div class="leitura-raiox-heading">
+                        <div><span class="leitura-kicker">Visão da biblioteca</span><h3 id="leitura-raiox-titulo">Raio-X da Coleção (Livros vs. HQs)</h3></div>
+                        <p>Compare o andamento dos livros, quadrinhos e mangás da sua coleção.</p>
+                    </div>
+                    <div class="leitura-raiox-row leitura-raiox-livros">
+                        <h4><span aria-hidden="true">📖</span> Livros</h4>
+                        <div class="leitura-raiox-grid">
+                            <article id="leitura-raiox-livros-total" class="leitura-raiox-card leitura-raiox-total">
+                                <span class="leitura-raiox-label">Total de Livros</span>
+                                <strong class="leitura-raiox-number">0</strong>
+                                <small class="leitura-raiox-detail">0 itens cadastrados</small>
+                            </article>
+                            <article id="leitura-raiox-livros-lidos" class="leitura-raiox-card leitura-raiox-lidos">
+                                <span class="leitura-raiox-label">% Livros Lidos</span>
+                                <strong class="leitura-raiox-number">0%</strong>
+                                <small class="leitura-raiox-detail">0 de 0 livros</small>
+                                <div class="leitura-raiox-track" role="progressbar" aria-label="Percentual de livros lidos" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><span></span></div>
+                            </article>
+                            <article id="leitura-raiox-livros-nao-lidos" class="leitura-raiox-card leitura-raiox-nao-lidos">
+                                <span class="leitura-raiox-label">% Livros Não Lidos</span>
+                                <strong class="leitura-raiox-number">0%</strong>
+                                <small class="leitura-raiox-detail">0 de 0 livros</small>
+                                <div class="leitura-raiox-track" role="progressbar" aria-label="Percentual de livros não lidos" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><span></span></div>
+                            </article>
+                            <article id="leitura-raiox-livros-lendo" class="leitura-raiox-card leitura-raiox-lendo">
+                                <span class="leitura-raiox-label">Livros em Andamento</span>
+                                <strong class="leitura-raiox-number">0%</strong>
+                                <small class="leitura-raiox-detail">0 de 0 livros</small>
+                                <div class="leitura-raiox-track" role="progressbar" aria-label="Percentual de livros em andamento" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><span></span></div>
+                            </article>
+                        </div>
+                    </div>
+                    <div class="leitura-raiox-row leitura-raiox-hqs">
+                        <h4><span aria-hidden="true">💬</span> Quadrinhos e Mangás</h4>
+                        <div class="leitura-raiox-grid">
+                            <article id="leitura-raiox-hqs-total" class="leitura-raiox-card leitura-raiox-total">
+                                <span class="leitura-raiox-label">Total de HQs</span>
+                                <strong class="leitura-raiox-number">0</strong>
+                                <small class="leitura-raiox-detail">0 itens cadastrados</small>
+                            </article>
+                            <article id="leitura-raiox-hqs-lidas" class="leitura-raiox-card leitura-raiox-lidos">
+                                <span class="leitura-raiox-label">% HQs Lidas</span>
+                                <strong class="leitura-raiox-number">0%</strong>
+                                <small class="leitura-raiox-detail">0 de 0 HQs</small>
+                                <div class="leitura-raiox-track" role="progressbar" aria-label="Percentual de HQs lidas" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><span></span></div>
+                            </article>
+                            <article id="leitura-raiox-hqs-nao-lidas" class="leitura-raiox-card leitura-raiox-nao-lidos">
+                                <span class="leitura-raiox-label">% HQs Não Lidas</span>
+                                <strong class="leitura-raiox-number">0%</strong>
+                                <small class="leitura-raiox-detail">0 de 0 HQs</small>
+                                <div class="leitura-raiox-track" role="progressbar" aria-label="Percentual de HQs não lidas" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><span></span></div>
+                            </article>
+                            <article id="leitura-raiox-hqs-lendo" class="leitura-raiox-card leitura-raiox-lendo">
+                                <span class="leitura-raiox-label">HQs em Andamento</span>
+                                <strong class="leitura-raiox-number">0%</strong>
+                                <small class="leitura-raiox-detail">0 de 0 HQs</small>
+                                <div class="leitura-raiox-track" role="progressbar" aria-label="Percentual de HQs em andamento" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><span></span></div>
+                            </article>
+                        </div>
+                    </div>
+                </section>
+                <div class="leitura-graficos">
+                    <article class="container-grafico leitura-chart-card"><h3>Distribuição por status</h3><div class="leitura-chart-wrap"><canvas id="graficoLeituraStatus" aria-label="Distribuição das obras por status" role="img"></canvas></div></article>
+                    <article class="container-grafico leitura-chart-card"><h3>Obras por editora</h3><div class="leitura-chart-wrap"><canvas id="graficoLeituraEditoras" aria-label="Quantidade de obras por editora" role="img"></canvas></div></article>
+                    <article class="container-grafico leitura-chart-card"><h3>Páginas por obra (mais longas)</h3><div class="leitura-chart-wrap"><canvas id="graficoLeituraPersonagens" aria-label="Quantidade de páginas nas obras mais longas" role="img"></canvas></div></article>
+                </div>
+            </section>
+
+            <div id="leitura-modal-overlay" class="modal-overlay escondido" role="dialog" aria-modal="true" aria-labelledby="leitura-form-titulo">
+                <form id="form-quadrinho" class="glass-form leitura-form-modal">
+                    <div class="leitura-form-heading">
+                        <div><span class="leitura-kicker">Adicionar à biblioteca</span><h3 id="leitura-form-titulo">Novo item</h3></div>
+                        <button type="button" id="btn-fechar-quadrinho" class="leitura-modal-fechar" aria-label="Fechar cadastro">×</button>
+                    </div>
+                    <div class="leitura-book-search">
+                        <label for="leitura-busca-api">Encontrar livro, mangá ou HQ</label>
+                        <div class="leitura-book-search-row">
+                            <input id="leitura-busca-api" type="search" placeholder="Ex.: O Hobbit, Batman Ano Um, Berserk..." autocomplete="off" aria-controls="leitura-resultados-api" aria-expanded="false">
+                            <span id="leitura-busca-api-status" aria-live="polite"></span>
+                        </div>
+                        <div id="leitura-resultados-api" class="leitura-api-results" role="listbox" aria-label="Resultados de livros"></div>
+                    </div>
+                    <input type="hidden" id="quadrinho-id">
+                    <div class="grid-form-2col">
+                        <div class="grupo-campo">
+                            <label for="quadrinho-tipo">Tipo</label>
+                            <select id="quadrinho-tipo">
+                                <option value="livro">Livro</option>
+                                <option value="quadrinho">Quadrinho</option>
+                                <option value="manga">Mangá</option>
+                            </select>
+                        </div>
+                        <div class="grupo-campo">
+                            <label for="quadrinho-titulo">Título *</label>
+                            <input type="text" id="quadrinho-titulo" required>
+                        </div>
+                    </div>
+                    <div class="grid-form-2col">
+                        <div class="grupo-campo">
+                            <label for="quadrinho-autor">Autor</label>
+                            <input type="text" id="quadrinho-autor" placeholder="Autor ou autora">
+                        </div>
+                        <div class="grupo-campo">
+                            <label for="quadrinho-editora">Editora</label>
+                            <input type="text" id="quadrinho-editora" placeholder="Editora ou selo">
+                        </div>
+                    </div>
+                    <div id="campos-hq" class="grupo-campo">
+                        <label for="quadrinho-personagem">Personagem / Série</label>
+                        <input type="text" id="quadrinho-personagem" placeholder="Batman, Berserk...">
+                    </div>
+                    <div class="leitura-form-fields-grid">
+                        <div class="grupo-campo">
+                            <label for="quadrinho-status">Status de leitura</label>
+                            <select id="quadrinho-status">
+                                <option value="fila">Na Fila</option>
+                                <option value="lendo">Lendo</option>
+                                <option value="lido">Lido</option>
+                                <option value="abandonado">Abandonado</option>
+                            </select>
+                        </div>
+                        <div class="grupo-campo">
+                            <label for="quadrinho-nota">Nota (0 a 10)</label>
+                            <input type="number" id="quadrinho-nota" min="0" max="10" step="0.1">
+                        </div>
+                        <div class="grupo-campo">
+                            <label for="quadrinho-paginas">Páginas totais</label>
+                            <input type="number" id="quadrinho-paginas" min="0" step="1" placeholder="Opcional">
+                        </div>
+                        <div class="grupo-campo">
+                            <label for="quadrinho-pagina-atual">Página atual</label>
+                            <input type="number" id="quadrinho-pagina-atual" min="0" step="1" value="0">
+                        </div>
+                    </div>
+                    <div class="grid-form-2col">
+                        <div class="grupo-campo">
+                            <label for="quadrinho-inicio">Data de início</label>
+                            <input type="datetime-local" id="quadrinho-inicio">
+                        </div>
+                        <div class="grupo-campo">
+                            <label for="quadrinho-conclusao">Data de conclusão</label>
+                            <input type="datetime-local" id="quadrinho-conclusao">
+                        </div>
                     </div>
                     <div class="grupo-campo">
-                        <label for="quadrinho-personagem">Personagem / História principal</label>
-                        <input type="text" id="quadrinho-personagem" placeholder="Batman, Homem-Aranha...">
-                    </div>
-                </div>
-                <div class="grid-form-2col">
-                    <div class="grupo-campo">
-                        <label for="quadrinho-status">Status de Leitura</label>
-                        <select id="quadrinho-status">
-                            <option value="lido">Lido</option>
-                            <option value="lendo">Lendo</option>
-                            <option value="fila">Na Fila</option>
-                        </select>
+                        <label for="quadrinho-capa">Capa em alta resolução (URL) ou arquivo</label>
+                        <div class="grupo-imagem-input">
+                            <input type="file" id="quadrinho-arquivo" accept="image/*">
+                            <input type="url" id="quadrinho-capa" placeholder="https://...">
+                        </div>
                     </div>
                     <div class="grupo-campo">
-                        <label for="quadrinho-nota">Nota / Avaliação (0 a 10)</label>
-                        <input type="number" id="quadrinho-nota" min="0" max="10" step="0.1">
+                        <label for="quadrinho-obs">Observações</label>
+                        <textarea id="quadrinho-obs" rows="3"></textarea>
                     </div>
-                    <div class="grupo-campo">
-                        <label for="quadrinho-paginas">Páginas</label>
-                        <input type="number" id="quadrinho-paginas" min="0" step="1" placeholder="Opcional">
+                    <div class="form-acoes">
+                        <button type="submit" class="btn-sucesso">Salvar Item</button>
+                        <button type="button" id="btn-cancelar-quadrinho" class="btn-secundario">Cancelar</button>
                     </div>
-                </div>
-                <div class="grid-form-2col">
-                    <div class="grupo-campo">
-                        <label for="quadrinho-inicio">Data de Início</label>
-                        <input type="datetime-local" id="quadrinho-inicio">
-                    </div>
-                    <div class="grupo-campo">
-                        <label for="quadrinho-conclusao">Data de Conclusão</label>
-                        <input type="datetime-local" id="quadrinho-conclusao">
-                    </div>
-                </div>
-                <div class="grupo-campo">
-                    <label>Capa (arquivo ou URL)</label>
-                    <div class="grupo-imagem-input">
-                        <input type="file" id="quadrinho-arquivo" accept="image/*">
-                        <input type="url" id="quadrinho-capa" placeholder="https://...">
-                    </div>
-                </div>
-                <div class="grupo-campo">
-                    <label for="quadrinho-obs">Observações</label>
-                    <textarea id="quadrinho-obs" rows="3"></textarea>
-                </div>
-                <div class="form-acoes">
-                    <button type="submit" class="btn-sucesso">Salvar Item</button>
-                    <button type="button" id="btn-cancelar-quadrinho" class="btn-secundario">Cancelar</button>
-                </div>
-            </form>
-            <div id="lista-quadrinhos" class="grid-albuns"></div>
-            <div id="paginacao-quadrinhos" class="controles-paginacao">
-                <button type="button" id="btn-pagina-quadrinhos-anterior" class="btn-secundario">Anterior</button>
-                <span id="info-pagina-quadrinhos" class="info-pag">Página 1 de 1</span>
-                <button type="button" id="btn-pagina-quadrinhos-proxima" class="btn-secundario">Próxima</button>
-            </div>
-            <button type="button" id="btn-toggle-estatisticas-leitura" class="btn-secundario btn-toggle-estatisticas">Ver Estatísticas &amp; Gráficos 📊</button>
-            <div id="leitura-estatisticas" class="leitura-estatisticas escondido">
-                <h3>Estatísticas de leitura</h3>
-                <div class="cards-stats">
-                    <div class="card"><div class="card-info"><h3>Total de HQs</h3><p id="leitura-total-hqs">0</p></div></div>
-                    <div class="card"><div class="card-info"><h3>Total de Livros</h3><p id="leitura-total-livros">0</p></div></div>
-                    <div class="card"><div class="card-info"><h3>HQs Lidas</h3><p id="leitura-hqs-lidas">0</p></div></div>
-                    <div class="card"><div class="card-info"><h3>Livros Lidos</h3><p id="leitura-livros-lidos">0</p></div></div>
-                </div>
-                <div class="grid-graficos leitura-graficos">
-                    <div class="container-grafico"><h3>Distribuição por Status de Leitura</h3><div class="canvas-wrapper"><canvas id="graficoLeituraStatus"></canvas></div></div>
-                    <div class="container-grafico"><h3>Quantidade de Obras por Editora / Marca</h3><div class="canvas-wrapper"><canvas id="graficoLeituraEditoras"></canvas></div></div>
-                    <div class="container-grafico leitura-grafico-unico"><h3>Quantidade de Obras por Personagem</h3><div class="canvas-wrapper"><canvas id="graficoLeituraPersonagens"></canvas></div></div>
-                </div>
+                </form>
             </div>
         </section>
 
