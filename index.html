@@ -747,7 +747,7 @@
                         <p class="secao-subtitulo">Notas das audições em ordem cronológica</p>
                     </div>
                     <select id="reaudicao-filtro-banda" aria-label="Filtrar gráfico por banda">
-                        <option value="">Selecione uma banda</option>
+                        <option value="" disabled selected>Carregando bandas...</option>
                     </select>
                 </div>
                 <div class="reaudicao-grafico-wrap"><canvas id="grafico-evolucao-reaudicoes"></canvas></div>
@@ -1474,6 +1474,8 @@
                     <label><input type="radio" name="modo-escuta" value="reaudicao"> Ré-audição</label>
                 </fieldset>
                 <div id="grupo-selecao-reaudicao" class="grupo-campo escondido">
+                    <label for="novo-album-busca">Pesquisar por álbum ou banda</label>
+                    <input id="novo-album-busca" type="search" autocomplete="off" placeholder="Digite o nome do álbum ou da banda">
                     <label for="novo-album-fonte">Álbum cadastrado ou do Caderno Antigo</label>
                     <select id="novo-album-fonte">
                         <option value="">Selecione um álbum</option>

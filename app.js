@@ -2132,6 +2132,7 @@ onAuthStateChanged(auth, async (user) => {
   reaudicoesUnsubscribe = null;
   reaudicoesLista = [];
   reaudicoesLegadas = [];
+  reaudicaoAlbunsBase = [];
   reaudicaoCatalogo = [];
 
   if (user) {
@@ -3089,19 +3090,46 @@ async function abrirModalNovoAlbumInteligente() {
     mostrarToast('Não foi possível carregar o catálogo de álbuns.', 'erro');
     return;
   }
+  const busca = document.getElementById('novo-album-busca');
+  busca.value = '';
   const select = document.getElementById('novo-album-fonte');
-  select.innerHTML = '<option value="">Selecione um álbum</option>' + reaudicaoCatalogo.map((item) => {
-    const titulo = item.nomeCaderno || item.nome || 'Álbum sem nome';
-    const banda = item.bandaCaderno || item.banda || 'Artista não informado';
-    const origem = item.tipoCatalogo === 'caderno' ? `Caderno · ${Number(item.notaAntiga || 0).toFixed(1)}` : 'Álbuns';
-    return `<option value="${escaparHtml(item.tipoCatalogo)}:${escaparHtml(item.id)}">${escaparHtml(banda)} — ${escaparHtml(titulo)} (${origem})</option>`;
-  }).join('');
+  select.value = '';
+  atualizarOpcoesFonteReaudicao();
   document.querySelector('input[name="modo-escuta"][value="inedita"]').checked = true;
   document.getElementById('grupo-selecao-reaudicao').classList.add('escondido');
   select.required = false;
   document.getElementById('novo-album-fonte-resumo').textContent = '';
   document.getElementById('modal-novo-album-inteligente').classList.remove('escondido');
 }
+
+function atualizarOpcoesFonteReaudicao() {
+  const busca = document.getElementById('novo-album-busca');
+  const select = document.getElementById('novo-album-fonte');
+  if (!busca || !select) return;
+  const termo = normalizarTexto(busca.value);
+  const fontesFiltradas = reaudicaoCatalogo.filter((item) => {
+    const titulo = item.nomeCaderno || item.nome || 'Álbum sem nome';
+    const banda = item.bandaCaderno || item.banda || 'Artista não informado';
+    return normalizarTexto(`${banda} ${titulo}`).includes(termo);
+  });
+  const valorSelecionado = select.value;
+  select.innerHTML = '<option value="">Selecione um álbum</option>' + (fontesFiltradas.length
+    ? fontesFiltradas.map((item) => {
+      const titulo = item.nomeCaderno || item.nome || 'Álbum sem nome';
+      const banda = item.bandaCaderno || item.banda || 'Artista não informado';
+      const origem = item.tipoCatalogo === 'caderno' ? `Caderno · ${Number(item.notaAntiga || 0).toFixed(1)}` : 'Álbuns';
+      return `<option value="${escaparHtml(item.tipoCatalogo)}:${escaparHtml(item.id)}">${escaparHtml(banda)} — ${escaparHtml(titulo)} (${origem})</option>`;
+    }).join('')
+    : '<option value="" disabled>Nenhum álbum encontrado</option>');
+  if ([...select.options].some((option) => option.value === valorSelecionado && valorSelecionado)) {
+    select.value = valorSelecionado;
+  } else {
+    select.value = '';
+    document.getElementById('novo-album-fonte-resumo').textContent = '';
+  }
+}
+
+document.getElementById('novo-album-busca').addEventListener('input', atualizarOpcoesFonteReaudicao);
 
 function iniciarAvaliacaoCompleta(fonteSelecionada) {
   const albumOriginal = fonteSelecionada?.tipoCatalogo === 'album'
@@ -3284,26 +3312,60 @@ function renderizarReaudicoes() {
   atualizarOpcoesComparador();
 }
 
+function obterChaveBandaEvolucaoReaudicoes() {
+  return `musicbox:reaudicao:banda-evolucao:${usuarioAtual?.uid || 'anonimo'}`;
+}
+
+function obterBandaEvolucaoAnterior() {
+  try {
+    return localStorage.getItem(obterChaveBandaEvolucaoReaudicoes()) || '';
+  } catch (erro) {
+    console.warn('Não foi possível recuperar a última banda do gráfico.', erro);
+    return '';
+  }
+}
+
+function salvarBandaEvolucaoSelecionada(banda) {
+  try {
+    localStorage.setItem(obterChaveBandaEvolucaoReaudicoes(), banda);
+  } catch (erro) {
+    console.warn('Não foi possível salvar a banda selecionada no gráfico.', erro);
+  }
+}
+
 function renderizarGraficoReaudicoes() {
   const canvas = document.getElementById('grafico-evolucao-reaudicoes');
   const seletor = document.getElementById('reaudicao-filtro-banda');
-  if (!canvas || !seletor || typeof Chart === 'undefined') return;
+  if (!canvas || !seletor) return;
   const bandas = [...new Set([
     ...reaudicaoAlbunsBase.map((item) => item.banda),
     ...reaudicoesLista.map((item) => item.banda)
   ].map((banda) => String(banda || '').trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'pt-BR'));
   const bandaAtual = seletor.value;
-  seletor.innerHTML = '<option value="">Selecione uma banda</option>' + bandas
-    .map((banda) => `<option value="${escaparHtml(banda)}">${escaparHtml(banda)}</option>`).join('');
-  if (bandas.includes(bandaAtual)) seletor.value = bandaAtual;
+  seletor.innerHTML = bandas.length
+    ? bandas.map((banda) => `<option value="${escaparHtml(banda)}">${escaparHtml(banda)}</option>`).join('')
+    : '<option value="" disabled>Nenhuma banda disponível</option>';
+  seletor.disabled = !bandas.length;
+  if (bandas.includes(bandaAtual)) {
+    seletor.value = bandaAtual;
+  } else if (bandas.length) {
+    const bandaAnterior = obterBandaEvolucaoAnterior();
+    const candidatas = bandas.length > 1 ? bandas.filter((banda) => banda !== bandaAnterior) : bandas;
+    const bandaAleatoria = candidatas[Math.floor(Math.random() * candidatas.length)];
+    seletor.value = bandaAleatoria;
+    salvarBandaEvolucaoSelecionada(bandaAleatoria);
+  }
   if (!seletor.dataset.bound) {
-    seletor.addEventListener('change', renderizarGraficoReaudicoes);
+    seletor.addEventListener('change', () => {
+      salvarBandaEvolucaoSelecionada(seletor.value);
+      renderizarGraficoReaudicoes();
+    });
     seletor.dataset.bound = 'true';
   }
 
   if (reaudicaoEvolucaoChart) reaudicaoEvolucaoChart.destroy();
   const artista = seletor.value;
-  if (!artista) return;
+  if (!artista || typeof Chart === 'undefined') return;
   const pontosOriginais = reaudicaoAlbunsBase
     .filter((item) => String(item.banda || '').trim() === artista)
     .map((item) => ({ x: converterDataReaudicao(item.criadoEm)?.getTime(), y: Number(item.media), album: item.nome, tipo: 'Audição original' }))
