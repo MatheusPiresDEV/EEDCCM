@@ -21,12 +21,166 @@ const app = initializeApp(firebaseConfig);
 const auth = getAuth(app);
 const db = getFirestore(app);
 const firebaseFunctions = getFunctions(app);
+const graficoRevealStates = new WeakMap();
+let graficoRevealObserver = null;
+let heatmapRevealObserver = null;
+
+function renderizarTooltipGraficoExterno({ chart, tooltip }) {
+  const container = chart.canvas?.parentElement;
+  if (!container) return;
+  let tooltipEl = container.querySelector('.grafico-tooltip-flutuante');
+  if (!tooltipEl) {
+    tooltipEl = document.createElement('div');
+    tooltipEl.className = 'grafico-tooltip-flutuante';
+    tooltipEl.setAttribute('role', 'tooltip');
+    tooltipEl.setAttribute('aria-hidden', 'true');
+    container.appendChild(tooltipEl);
+  }
+  if (!tooltip || tooltip.opacity === 0) {
+    tooltipEl.style.opacity = '0';
+    tooltipEl.style.visibility = 'hidden';
+    tooltipEl.setAttribute('aria-hidden', 'true');
+    return;
+  }
+
+  tooltipEl.replaceChildren();
+  (tooltip.title || []).forEach((texto) => {
+    const titulo = document.createElement('strong');
+    titulo.textContent = texto;
+    tooltipEl.appendChild(titulo);
+  });
+  (tooltip.body || []).forEach((item, indice) => {
+    const linha = document.createElement('div');
+    linha.className = 'grafico-tooltip-linha';
+    const amostra = document.createElement('i');
+    const cor = tooltip.labelColors?.[indice];
+    amostra.style.backgroundColor = cor?.backgroundColor || cor?.borderColor || '#c19a5b';
+    amostra.style.borderColor = cor?.borderColor || cor?.backgroundColor || '#c19a5b';
+    const valor = document.createElement('span');
+    valor.textContent = [...(item.before || []), ...(item.lines || []), ...(item.after || [])]
+      .filter(Boolean)
+      .join(' ');
+    linha.append(amostra, valor);
+    tooltipEl.appendChild(linha);
+  });
+
+  tooltipEl.style.visibility = 'hidden';
+  tooltipEl.style.opacity = '0';
+  const canvasRect = chart.canvas.getBoundingClientRect();
+  const containerRect = container.getBoundingClientRect();
+  const pontoX = canvasRect.left - containerRect.left + (tooltip.caretX || 0);
+  const pontoY = canvasRect.top - containerRect.top + (tooltip.caretY || 0);
+  let esquerda = pontoX + 14;
+  let topo = pontoY + 14;
+  if (esquerda + tooltipEl.offsetWidth > container.clientWidth - 8) {
+    esquerda = pontoX - tooltipEl.offsetWidth - 14;
+  }
+  if (topo + tooltipEl.offsetHeight > container.clientHeight - 8) {
+    topo = pontoY - tooltipEl.offsetHeight - 14;
+  }
+  tooltipEl.style.left = `${Math.max(8, esquerda)}px`;
+  tooltipEl.style.top = `${Math.max(8, topo)}px`;
+  tooltipEl.style.visibility = 'visible';
+  tooltipEl.style.opacity = '1';
+  tooltipEl.setAttribute('aria-hidden', 'false');
+}
+
+const graficoRevealPlugin = {
+  id: 'revealAoRolar',
+  beforeInit(chart) {
+    const movimentoReduzido = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const estado = {
+      chart,
+      progresso: movimentoReduzido || !graficoRevealObserver ? 1 : 0,
+      concluido: movimentoReduzido || !graficoRevealObserver,
+      destruido: false,
+      datasetRecortado: false
+    };
+    graficoRevealStates.set(chart.canvas, estado);
+    if (!estado.concluido) graficoRevealObserver.observe(chart.canvas);
+  },
+  beforeDatasetDraw(chart, args) {
+    const estado = graficoRevealStates.get(chart.canvas);
+    const area = chart.chartArea;
+    if (!estado || estado.concluido || !area) return;
+
+    const largura = area.right - area.left;
+    const altura = area.bottom - area.top;
+    const progresso = Math.max(0, Math.min(1, estado.progresso));
+    const meta = chart.getDatasetMeta(args.index);
+    const tipo = meta.type || chart.config.type;
+    const indiceEixo = chart.data.datasets[args.index]?.indexAxis || chart.options.indexAxis || 'x';
+    const contexto = chart.ctx;
+    contexto.save();
+    estado.datasetRecortado = true;
+    contexto.beginPath();
+    if (tipo === 'doughnut' || tipo === 'pie' || tipo === 'polarArea') {
+      const centroX = (area.left + area.right) / 2;
+      const centroY = (area.top + area.bottom) / 2;
+      const raio = Math.hypot(largura, altura);
+      contexto.moveTo(centroX, centroY);
+      contexto.arc(centroX, centroY, raio, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * progresso);
+      contexto.closePath();
+    } else if (tipo === 'line' || tipo === 'scatter' || indiceEixo === 'y') {
+      contexto.rect(area.left, area.top, largura * progresso, altura);
+    } else {
+      contexto.rect(area.left, area.bottom - altura * progresso, largura, altura * progresso);
+    }
+    contexto.clip();
+  },
+  afterDatasetDraw(chart) {
+    const estado = graficoRevealStates.get(chart.canvas);
+    if (estado?.datasetRecortado) {
+      chart.ctx.restore();
+      estado.datasetRecortado = false;
+    }
+  },
+  beforeDestroy(chart) {
+    const canvas = chart.canvas;
+    const estado = canvas && graficoRevealStates.get(canvas);
+    if (estado) estado.destruido = true;
+    if (canvas) {
+      graficoRevealObserver?.unobserve(canvas);
+      graficoRevealStates.delete(canvas);
+    }
+  }
+};
+
+if ('IntersectionObserver' in window) {
+  graficoRevealObserver = new IntersectionObserver((entradas, observador) => {
+    entradas.forEach((entrada) => {
+      if (!entrada.isIntersecting) return;
+      observador.unobserve(entrada.target);
+      const estado = graficoRevealStates.get(entrada.target);
+      if (!estado || estado.destruido) return;
+      if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+        estado.progresso = 1;
+        estado.concluido = true;
+        estado.chart.draw();
+        return;
+      }
+      const inicio = performance.now();
+      const animar = (agora) => {
+        if (estado.destruido || !estado.chart.canvas) return;
+        const progressoBruto = Math.min(1, (agora - inicio) / 900);
+        estado.progresso = 1 - (1 - progressoBruto) ** 3;
+        if (progressoBruto >= 1) estado.concluido = true;
+        estado.chart.draw();
+        if (!estado.concluido) requestAnimationFrame(animar);
+      };
+      requestAnimationFrame(animar);
+    });
+  }, { threshold: 0.16 });
+}
+
 if (typeof Chart !== 'undefined') {
+  Chart.register(graficoRevealPlugin);
   Chart.defaults.devicePixelRatio = window.devicePixelRatio || 1;
   Chart.defaults.color = '#b7b2a8';
   Chart.defaults.font.family = "'DM Sans', sans-serif";
+  Chart.defaults.animation = false;
   Chart.defaults.plugins.tooltip.backgroundColor = 'rgba(17, 16, 15, 0.96)';
-  Chart.defaults.plugins.tooltip.borderColor = 'rgba(191, 145, 78, 0.34)';
+  Chart.defaults.plugins.tooltip.borderColor = 'rgba(191, 145, 78, 0.44)';
   Chart.defaults.plugins.tooltip.borderWidth = 1;
   Chart.defaults.plugins.tooltip.titleColor = '#f1eadc';
   Chart.defaults.plugins.tooltip.bodyColor = '#d1c9ba';
@@ -34,6 +188,10 @@ if (typeof Chart !== 'undefined') {
   Chart.defaults.plugins.tooltip.cornerRadius = 9;
   Chart.defaults.plugins.tooltip.displayColors = true;
   Chart.defaults.plugins.tooltip.boxPadding = 5;
+  Chart.defaults.plugins.tooltip.mode = 'nearest';
+  Chart.defaults.plugins.tooltip.intersect = true;
+  Chart.defaults.plugins.tooltip.enabled = false;
+  Chart.defaults.plugins.tooltip.external = renderizarTooltipGraficoExterno;
   Chart.defaults.plugins.legend.labels.color = '#c9c2b5';
   Chart.defaults.plugins.legend.labels.padding = 18;
 }
@@ -5145,6 +5303,24 @@ function chaveDataLocal(data) {
   return `${ano}-${mes}-${dia}`;
 }
 
+function animarHeatmapAoRolar(grade) {
+  grade.classList.remove('is-visible');
+  [...grade.children].forEach((quadrado, indice) => {
+    quadrado.style.setProperty('--heatmap-stagger', `${Math.min(indice * 2, 420)}ms`);
+  });
+  if (heatmapRevealObserver) heatmapRevealObserver.disconnect();
+  if (window.matchMedia('(prefers-reduced-motion: reduce)').matches || !('IntersectionObserver' in window)) {
+    grade.classList.add('is-visible');
+    return;
+  }
+  heatmapRevealObserver = new IntersectionObserver((entradas, observador) => {
+    if (!entradas.some((entrada) => entrada.isIntersecting)) return;
+    grade.classList.add('is-visible');
+    observador.disconnect();
+  }, { threshold: 0.12 });
+  heatmapRevealObserver.observe(grade);
+}
+
 function renderizarHeatmapAtividade(albuns) {
   const grade = document.getElementById('heatmap-atividade');
   if (!grade) return;
@@ -5182,12 +5358,14 @@ function renderizarHeatmapAtividade(albuns) {
     }).format(data);
     quadrado.className = `heatmap-dia heatmap-nivel-${nivel}`;
     quadrado.title = `${dataLegivel}: ${quantidade} ${quantidade === 1 ? 'registro' : 'registros'}`;
+    quadrado.dataset.tooltip = quadrado.title;
     quadrado.setAttribute('aria-label', quadrado.title);
     quadrado.setAttribute('role', 'img');
     fragmento.appendChild(quadrado);
   }
 
   grade.replaceChildren(fragmento);
+  animarHeatmapAoRolar(grade);
 }
 
 function renderizarGraficoTendenciaTemporal(albuns) {
@@ -6161,6 +6339,12 @@ const GARAGEM_COLECOES = {
   ativa: 'viagem_ativa'
 };
 const GARAGEM_POR_PAGINA = 10;
+const GARAGEM_TANQUE_CAPACIDADE = 13.6;
+const GARAGEM_TANQUE_RESERVA = 4.1;
+const GARAGEM_TANQUE_UTIL = 9.5;
+const GARAGEM_TANQUE_TOLERANCIA = 0.5;
+const GARAGEM_CONSUMO_MAXIMO_VALIDO_KM_L = 35;
+const GARAGEM_AUTONOMIA_MAXIMA_KM = 450;
 const GARAGEM_MONITORES_PADRAO = [
   { id: 'oleo', nome: 'Óleo do motor', intervalo: 3000 },
   { id: 'pastilha', nome: 'Pastilha de freio', intervalo: 12000 },
@@ -6172,13 +6356,21 @@ let garagemViagens = [];
 let garagemViagemAtiva = null;
 let garagemPaginaLogbook = 1;
 let garagemPaginaViagens = 1;
+let garagemFiltroLogbook = 'todos';
+let garagemOrdenacaoLogbook = 'recentes';
+let garagemFiltroTerrenoViagens = 'todos';
 let garagemUnsubs = [];
 let garagemWatchId = null;
 let garagemMaps = [];
+let garagemGraficoViagensComparativo = null;
+let garagemGraficoViagensMensal = null;
 let garagemTimerInterval = null;
 let garagemManualRotaFallback = false;
 let garagemRenderAgendado = false;
 let garagemViagensPrecisamRenderizar = false;
+let garagemRevealObserver = null;
+let garagemTanqueObserver = null;
+const garagemReservasPendentes = new Set();
 
 function garagemElemento(id) {
   return document.getElementById(id);
@@ -6190,12 +6382,50 @@ function garagemDataHoje() {
 }
 
 function garagemDataMillis(data) {
-  const millis = new Date(`${data || ''}T12:00:00`).getTime();
+  const valor = /^\d{4}-\d{2}-\d{2}$/.test(String(data || '')) ? `${data}T12:00:00` : data;
+  const millis = new Date(valor || '').getTime();
   return Number.isFinite(millis) ? millis : 0;
+}
+
+function garagemCompararRegistrosCronologicamente(a, b) {
+  const diferencaData = garagemDataMillis(a.data) - garagemDataMillis(b.data);
+  if (diferencaData) return diferencaData;
+  const criadoA = new Date(a.criadoEm || a.atualizadoEm || '').getTime();
+  const criadoB = new Date(b.criadoEm || b.atualizadoEm || '').getTime();
+  const diferencaCriacao = (Number.isFinite(criadoA) ? criadoA : 0) - (Number.isFinite(criadoB) ? criadoB : 0);
+  return diferencaCriacao || Number(a.km) - Number(b.km);
+}
+
+function garagemValidarIntervaloCombustivel(distancia, litros) {
+  if (!Number.isFinite(distancia) || distancia <= 0) {
+    return { valido: false, motivo: 'odometro_inconsistente', media: null };
+  }
+  if (!Number.isFinite(litros) || litros <= 0 || litros > GARAGEM_TANQUE_CAPACIDADE) {
+    return { valido: false, motivo: 'litros_invalidos', media: null };
+  }
+  const media = distancia / litros;
+  if (!Number.isFinite(media) || media > GARAGEM_CONSUMO_MAXIMO_VALIDO_KM_L) {
+    return { valido: false, motivo: 'consumo_acima_faixa', media };
+  }
+  return { valido: true, motivo: null, media };
 }
 
 function garagemFormatarKm(valor) {
   return `${Number(valor || 0).toLocaleString('pt-BR', { maximumFractionDigits: 1 })} km`;
+}
+
+function garagemFormatarDataBR(data) {
+  if (!data) return '—';
+  const valor = /^\d{4}-\d{2}-\d{2}$/.test(data) ? `${data}T12:00:00` : data;
+  const dataValida = new Date(valor);
+  return Number.isNaN(dataValida.getTime()) ? '—' : dataValida.toLocaleDateString('pt-BR');
+}
+
+function garagemDiasEntre(dataInicial, dataFinal = new Date()) {
+  const inicio = new Date(`${dataInicial || ''}T12:00:00`);
+  const fim = dataFinal instanceof Date ? dataFinal : new Date(`${dataFinal || ''}T12:00:00`);
+  if (Number.isNaN(inicio.getTime()) || Number.isNaN(fim.getTime())) return null;
+  return Math.max(0, Math.floor((fim.getTime() - inicio.getTime()) / 86400000));
 }
 
 function garagemFormatarDuracao(segundos) {
@@ -6207,6 +6437,70 @@ function garagemFormatarDuracao(segundos) {
   return `${dias}d ${String(horas).padStart(2, '0')}:${String(minutos).padStart(2, '0')}:${String(seg).padStart(2, '0')}`;
 }
 
+function garagemFormatarContador(valor, formato) {
+  const numero = Number(valor) || 0;
+  if (formato === 'km') return garagemFormatarKm(numero);
+  if (formato === 'kmL') return `${numero.toFixed(2).replace('.', ',')} km/L`;
+  if (formato === 'velocidade') return `${numero.toFixed(1).replace('.', ',')} km/h`;
+  if (formato === 'moeda') return numero.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+  if (formato === 'moedaKm') return `${numero.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })}/km`;
+  if (formato === 'moedaMes') return `${numero.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })}/mês`;
+  if (formato === 'dias') return `${numero.toFixed(1).replace('.', ',')} dias`;
+  if (formato === 'diasUltima') return `Última há ${Math.round(numero)} ${Math.round(numero) === 1 ? 'dia' : 'dias'}`;
+  if (formato === 'litros') return `${numero.toFixed(1).replace('.', ',')} L`;
+  if (formato === 'tanque') return `${numero.toFixed(1).replace('.', ',')} L / 13,6 L`;
+  if (formato === 'duracao') return garagemFormatarDuracao(numero);
+  return Math.round(numero).toLocaleString('pt-BR');
+}
+
+function garagemAtualizarContador(id, valor, formato, textoVazio = '—') {
+  const elemento = garagemElemento(id);
+  const numero = Number(valor);
+  if (valor === null || valor === undefined || !Number.isFinite(numero)) {
+    elemento.dataset.garagemContadorAnimacao = String((Number(elemento.dataset.garagemContadorAnimacao) || 0) + 1);
+    delete elemento.dataset.garagemContadorValor;
+    delete elemento.dataset.garagemContadorFormato;
+    delete elemento.dataset.garagemContadorAnimado;
+    elemento.textContent = textoVazio;
+    return;
+  }
+  const alvo = String(numero);
+  if (elemento.dataset.garagemContadorValor === alvo && elemento.dataset.garagemContadorFormato === formato) return;
+  elemento.dataset.garagemContadorAnimacao = String((Number(elemento.dataset.garagemContadorAnimacao) || 0) + 1);
+  elemento.dataset.garagemContadorValor = alvo;
+  elemento.dataset.garagemContadorFormato = formato;
+  delete elemento.dataset.garagemContadorAnimado;
+  const cartaoVisivel = elemento.closest('.garagem-stat.is-visible, .garagem-bi-card.is-visible, .garagem-tanque-card.is-visible');
+  if (cartaoVisivel) {
+    elemento.textContent = garagemFormatarContador(numero, formato);
+    elemento.dataset.garagemContadorAnimado = 'true';
+  } else elemento.textContent = garagemFormatarContador(0, formato);
+}
+
+function garagemAnimarContadores(container) {
+  const contadores = container.querySelectorAll('[data-garagem-contador-valor]');
+  contadores.forEach((elemento) => {
+    if (elemento.dataset.garagemContadorAnimado === 'true') return;
+    elemento.dataset.garagemContadorAnimado = 'true';
+    const alvo = Number(elemento.dataset.garagemContadorValor);
+    const formato = elemento.dataset.garagemContadorFormato;
+    const animacao = elemento.dataset.garagemContadorAnimacao;
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches || !('requestAnimationFrame' in window)) {
+      elemento.textContent = garagemFormatarContador(alvo, formato);
+      return;
+    }
+    const inicio = performance.now();
+    const atualizar = (agora) => {
+      if (elemento.dataset.garagemContadorAnimacao !== animacao) return;
+      const progresso = Math.min(1, (agora - inicio) / 850);
+      const suavizado = 1 - (1 - progresso) ** 3;
+      elemento.textContent = garagemFormatarContador(alvo * suavizado, formato);
+      if (progresso < 1) requestAnimationFrame(atualizar);
+    };
+    requestAnimationFrame(atualizar);
+  });
+}
+
 function garagemTempoAtivo(viagem) {
   const elapsed = Number(viagem?.elapsedMs || 0);
   return elapsed + (viagem?.status === 'running' && viagem?.resumedAt ? Math.max(0, Date.now() - viagem.resumedAt) : 0);
@@ -6214,6 +6508,41 @@ function garagemTempoAtivo(viagem) {
 
 function garagemEscapar(valor) {
   return escaparHtml(String(valor ?? ''));
+}
+
+const GARAGEM_TERRENOS = {
+  asfalto: 'Asfalto',
+  terra: 'Estrada de Terra',
+  serra: 'Serra / Curvas',
+  chuva: 'Chuva'
+};
+
+function garagemNormalizarTerrenos(terrenos) {
+  if (!Array.isArray(terrenos)) return [];
+  return [...new Set(terrenos.filter((terreno) => Object.prototype.hasOwnProperty.call(GARAGEM_TERRENOS, terreno)))];
+}
+
+function garagemValidarUrlImagem(valor) {
+  const texto = String(valor || '').trim();
+  if (!texto) return '';
+  let url;
+  try { url = new URL(texto); }
+  catch { throw new Error('Informe um link HTTPS válido para a foto de capa.'); }
+  if (url.protocol !== 'https:') throw new Error('O link da foto de capa precisa usar HTTPS.');
+  return url.href;
+}
+
+function garagemObterUrlImagemSegura(valor) {
+  try { return garagemValidarUrlImagem(valor); }
+  catch { return ''; }
+}
+
+function garagemCategoriaViagem(viagem) {
+  const categorias = ['Bate e Volta', 'Estrada', 'Serra'];
+  if (categorias.includes(viagem.categoria)) return viagem.categoria;
+  const terrenos = garagemNormalizarTerrenos(viagem.terrenos);
+  if (terrenos.includes('serra')) return 'Serra';
+  return (Number(viagem.distanciaKm) || 0) <= 150 ? 'Bate e Volta' : 'Estrada';
 }
 
 function garagemSerializarGeometria(geometria) {
@@ -6289,19 +6618,326 @@ function garagemRenderizarMonitores() {
     const indicador = estado.excedido > 0
       ? `<strong class="garagem-monitor-alerta">⚠️ +${garagemFormatarKm(estado.excedido)} vencido</strong>`
       : `${garagemFormatarKm(estado.restante)} restantes`;
-    return `<article class="garagem-monitor"><div class="garagem-monitor-head"><span>${garagemEscapar(monitor.nome)}</span><span>${indicador}<br>limite: ${garagemFormatarKm(monitor.intervalo)}</span></div><div class="garagem-progress"><i class="${nivel}" style="width:${estado.percentual}%"></i></div><div class="garagem-monitor-foot"><span>${Math.round(estado.percentual)}% do ciclo</span><div class="garagem-monitor-actions"><button type="button" class="btn-secundario btn-sm" data-garagem-troca="${monitor.id}">Registrar troca</button><button type="button" class="btn-secundario btn-sm" data-garagem-monitor-editar="${monitor.id}">Editar</button><button type="button" class="btn-perigo btn-sm" data-garagem-monitor-excluir="${monitor.id}">Excluir</button></div></div></article>`;
+    return `<article class="garagem-monitor garagem-reveal"><div class="garagem-monitor-head"><span>${garagemEscapar(monitor.nome)}</span><span>${indicador}<br>limite: ${garagemFormatarKm(monitor.intervalo)}</span></div><div class="garagem-progress"><i class="${nivel}" data-progress="${estado.percentual}" style="width:0%"></i></div><div class="garagem-monitor-foot"><span>${Math.round(estado.percentual)}% do ciclo</span><div class="garagem-monitor-actions"><button type="button" class="btn-secundario btn-sm" data-garagem-troca="${monitor.id}">Registrar troca</button><button type="button" class="btn-secundario btn-sm" data-garagem-monitor-editar="${monitor.id}">Editar</button><button type="button" class="btn-perigo btn-sm" data-garagem-monitor-excluir="${monitor.id}">Excluir</button></div></div></article>`;
   }).join('') : '<p class="garagem-empty">Adicione as peças que deseja acompanhar.</p>';
   garagemElemento('garagem-monitor-opcoes').innerHTML = monitores.map((monitor) => `<option value="${garagemEscapar(monitor.nome)}"></option>`).join('');
 }
 
-function garagemCombustiveisCalculados() {
-  const combustiveis = garagemRegistros.filter((registro) => registro.tipo === 'combustivel')
-    .sort((a, b) => Number(a.km) - Number(b.km) || garagemDataMillis(a.data) - garagemDataMillis(b.data));
-  return combustiveis.map((registro, index) => {
-    const anterior = combustiveis[index - 1];
-    const rodado = anterior ? Math.max(0, Number(registro.km) - Number(anterior.km)) : 0;
-    return { ...registro, kmDesdeAnterior: rodado, media: rodado > 0 && Number(registro.litros) > 0 ? rodado / Number(registro.litros) : 0, custoKm: rodado > 0 ? Number(registro.valor || 0) / rodado : 0 };
+function garagemAnimarCardsGaragem(lista) {
+  if (garagemRevealObserver) garagemRevealObserver.disconnect();
+  const elementos = lista.querySelectorAll('.garagem-stat, .garagem-bi-card, .garagem-tanque-card, .garagem-preventiva-item, .garagem-monitor, .garagem-entry, .garagem-trip-card, .garagem-trip-planner, .garagem-trip-chart-card, .garagem-progress');
+  const movimentoReduzido = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  elementos.forEach((elemento) => {
+    if (!elemento.matches('.garagem-progress')) elemento.classList.add('garagem-reveal');
   });
+  if (movimentoReduzido || !('IntersectionObserver' in window)) {
+    elementos.forEach((elemento) => {
+      if (!elemento.matches('.garagem-progress')) elemento.classList.add('is-visible');
+      else elemento.querySelector('i').style.width = `${elemento.querySelector('i').dataset.progress}%`;
+      garagemAnimarContadores(elemento);
+    });
+    return;
+  }
+  garagemRevealObserver = new IntersectionObserver((entradas, observador) => {
+    entradas.forEach((entrada) => {
+      if (!entrada.isIntersecting) return;
+      const elemento = entrada.target;
+      if (!elemento.matches('.garagem-progress')) elemento.classList.add('is-visible');
+      else {
+        const barra = elemento.querySelector('i');
+        barra.style.width = `${barra.dataset.progress}%`;
+      }
+      garagemAnimarContadores(elemento);
+      observador.unobserve(elemento);
+    });
+  }, { threshold: 0.2 });
+  elementos.forEach((elemento) => garagemRevealObserver.observe(elemento));
+}
+
+function garagemAnimarBarrasTanque(container) {
+  if (garagemTanqueObserver) garagemTanqueObserver.disconnect();
+  const barras = container.querySelectorAll('.garagem-tanque-barra');
+  const preencher = (barra) => {
+    const indicador = barra.querySelector('i');
+    indicador.style.width = `${indicador.dataset.progress}%`;
+  };
+  if (window.matchMedia('(prefers-reduced-motion: reduce)').matches || !('IntersectionObserver' in window)) {
+    barras.forEach(preencher);
+    return;
+  }
+  garagemTanqueObserver = new IntersectionObserver((entradas, observador) => {
+    entradas.forEach((entrada) => {
+      if (!entrada.isIntersecting) return;
+      preencher(entrada.target);
+      observador.unobserve(entrada.target);
+    });
+  }, { threshold: 0.2 });
+  barras.forEach((barra) => garagemTanqueObserver.observe(barra));
+}
+
+function garagemCombustiveisCalculados(registros = garagemRegistros) {
+  const combustiveis = registros.filter((registro) => registro.tipo === 'combustivel')
+    .sort(garagemCompararRegistrosCronologicamente);
+  const calculados = [];
+  let referenciaValida = null;
+  combustiveis.forEach((registro, index) => {
+    const kmAtual = Number(registro.km);
+    const kmAnterior = Number(referenciaValida?.km);
+    const rodado = referenciaValida && Number.isFinite(kmAtual) && Number.isFinite(kmAnterior)
+      ? kmAtual - kmAnterior
+      : null;
+    const litros = Number(registro.litros);
+    const valor = Number(registro.valor);
+    const intervalo = referenciaValida
+      ? garagemValidarIntervaloCombustivel(rodado, litros)
+      : { valido: false, motivo: 'marco_inicial', media: null };
+    const quantidadeValida = Number.isFinite(litros) && litros > 0 && litros <= GARAGEM_TANQUE_CAPACIDADE;
+    const calculado = {
+      ...registro,
+      kmDesdeAnterior: rodado,
+      kmReferenciaAnterior: referenciaValida ? kmAnterior : null,
+      dataReferenciaAnterior: referenciaValida?.data || null,
+      marcoInicial: index === 0,
+      consumoValido: intervalo.valido,
+      quantidadeLitrosValida: quantidadeValida,
+      motivoConsumoInvalido: index === 0 ? 'marco_inicial' : quantidadeValida ? intervalo.motivo : 'litros_invalidos',
+      mediaCalculada: intervalo.media,
+      media: intervalo.valido ? intervalo.media : 0,
+      consumoKmL: intervalo.valido ? intervalo.media : 0,
+      precoPorLitro: Number.isFinite(litros) && litros > 0 && Number.isFinite(valor) ? valor / litros : 0,
+      custoKm: intervalo.valido && Number.isFinite(valor) ? valor / rodado : 0
+    };
+    calculados.push(calculado);
+    const pontoDeCorte = intervalo.motivo === 'consumo_acima_faixa' && Number.isFinite(kmAtual);
+    if (intervalo.valido || index === 0 || pontoDeCorte) referenciaValida = calculado;
+  });
+  return calculados;
+}
+
+function garagemCalcularMediaGeral(combustiveis) {
+  const consumoMaisRecente = garagemConsumoRecente(combustiveis);
+  return consumoMaisRecente > 0 ? consumoMaisRecente : null;
+}
+
+function garagemCalcularMediaPonderada(combustiveis) {
+  const tanquesValidos = combustiveis.filter((registro) =>
+    registro.consumoValido && Number(registro.kmDesdeAnterior) > 0 && Number(registro.litros) > 0
+  );
+  const distancia = tanquesValidos.reduce((total, registro) => total + Number(registro.kmDesdeAnterior), 0);
+  const litros = tanquesValidos.reduce((total, registro) => total + Number(registro.litros), 0);
+  return distancia > 0 && litros > 0 ? distancia / litros : null;
+}
+
+function garagemAtualizarMediaGeral(combustiveis = garagemCombustiveisCalculados()) {
+  const media = garagemCalcularMediaGeral(combustiveis);
+  const valor = garagemElemento('garagem-media-consumo');
+  const nota = garagemElemento('garagem-media-consumo-nota');
+  const mediaHistorica = garagemCalcularMediaPonderada(combustiveis);
+  const mediaEsperada = media !== null && media >= 25 && media <= 35;
+  if (mediaEsperada) garagemAtualizarContador('garagem-media-consumo', media, 'kmL');
+  else garagemAtualizarContador('garagem-media-consumo', null, 'kmL', media === null ? '— km/L' : 'Verificar dados');
+  valor.classList.toggle('garagem-alerta-texto', media !== null && !mediaEsperada);
+  nota.textContent = media === null
+    ? 'Aguardando abastecimentos válidos'
+    : mediaEsperada
+      ? `Tanque válido mais recente · Média geral ponderada: ${mediaHistorica === null ? '—' : `${mediaHistorica.toFixed(2).replace('.', ',')} km/L`}`
+      : 'Consumo fora da faixa esperada (25–35 km/L); revise os registros';
+  nota.classList.toggle('garagem-alerta', media !== null && !mediaEsperada);
+}
+
+function garagemConsumoRecente(combustiveis) {
+  const ultimoTanqueValido = combustiveis.findLast
+    ? combustiveis.findLast((registro) => registro.consumoValido)
+    : [...combustiveis].reverse().find((registro) => registro.consumoValido);
+  return Number.isFinite(ultimoTanqueValido?.media) ? ultimoTanqueValido.media : 0;
+}
+
+function garagemCalcularSaldosAposAbastecimentos(combustiveis) {
+  const saldos = new Array(combustiveis.length).fill(null);
+  let saldoAtual = 0;
+  let abastecimentoValidoAnterior = null;
+  combustiveis.forEach((registro, indice) => {
+    if (!registro.consumoValido) return;
+    const litros = Number(registro.litros);
+    if (abastecimentoValidoAnterior) {
+      const distancia = Math.max(0, Number(registro.km) - Number(abastecimentoValidoAnterior.km));
+      const consumoAnterior = garagemConsumoRecente([abastecimentoValidoAnterior]);
+      if (consumoAnterior > 0) saldoAtual = Math.max(0, saldoAtual - distancia / consumoAnterior);
+    }
+    const saldoDepoisDoAbastecimento = registro.tanqueCheio === false
+      ? saldoAtual + litros
+      : GARAGEM_TANQUE_CAPACIDADE;
+    saldoAtual = Math.min(GARAGEM_TANQUE_CAPACIDADE, saldoDepoisDoAbastecimento);
+    saldos[indice] = saldoAtual;
+    abastecimentoValidoAnterior = registro;
+  });
+  return saldos;
+}
+
+function garagemCalcularSaldoTanque(combustiveis, odometro) {
+  const ultimo = [...combustiveis].reverse().find((registro) => registro.consumoValido);
+  if (!ultimo) return null;
+  const saldos = garagemCalcularSaldosAposAbastecimentos(combustiveis);
+  const indiceUltimo = combustiveis.indexOf(ultimo);
+  const saldoBase = saldos[indiceUltimo];
+  const leituraAtual = Number(odometro);
+  const leituraUltimoAbastecimento = Number(ultimo.km);
+  const kmDesdeAbastecimento = Number.isFinite(leituraAtual) && Number.isFinite(leituraUltimoAbastecimento)
+    ? Math.max(0, leituraAtual - leituraUltimoAbastecimento)
+    : 0;
+  const consumo = ultimo.media;
+  const litrosConsumidos = consumo > 0 ? kmDesdeAbastecimento / consumo : 0;
+  return Number.isFinite(saldoBase)
+    ? Math.max(0, Math.min(GARAGEM_TANQUE_CAPACIDADE, saldoBase - litrosConsumidos))
+    : null;
+}
+
+function garagemCalcularAutonomiaEstimada(litros, consumoKmL) {
+  if (!Number.isFinite(litros) || litros < 0 || !Number.isFinite(consumoKmL) || consumoKmL <= 0) {
+    return { bruta: null, valor: null, limitada: false, inconsistente: false };
+  }
+  const bruta = litros * consumoKmL;
+  if (!Number.isFinite(bruta) || bruta > 500) {
+    return { bruta, valor: null, limitada: false, inconsistente: true };
+  }
+  return {
+    bruta,
+    valor: Math.min(GARAGEM_AUTONOMIA_MAXIMA_KM, bruta),
+    limitada: bruta > GARAGEM_AUTONOMIA_MAXIMA_KM,
+    inconsistente: false
+  };
+}
+
+function garagemCalcularEstatisticasCombustivel(registros) {
+  const combustiveis = garagemCombustiveisCalculados(registros);
+  const abastecimentosValidos = combustiveis.filter((registro) => registro.consumoValido);
+  const litros = abastecimentosValidos.reduce((total, registro) => total + Number(registro.litros), 0);
+  const saldos = garagemCalcularSaldosAposAbastecimentos(combustiveis);
+  const autonomias = abastecimentosValidos.map((registro) => {
+    const indice = combustiveis.indexOf(registro);
+    const estimativa = registro.media > 0 ? saldos[indice] * registro.media : 0;
+    return estimativa > 0 && estimativa <= 500 ? Math.min(GARAGEM_AUTONOMIA_MAXIMA_KM, estimativa) : 0;
+  }).filter((valor) => valor > 0);
+  return {
+    consumoMedioKmL: garagemCalcularMediaGeral(combustiveis) || 0,
+    abastecimentosValidos: abastecimentosValidos.length,
+    frequenciaEntradaReserva: abastecimentosValidos.filter((registro) => registro.entradaReservaEm).length,
+    litrosMediosPorAbastecimento: abastecimentosValidos.length ? litros / abastecimentosValidos.length : 0,
+    autonomiaMediaKm: autonomias.length ? autonomias.reduce((total, valor) => total + valor, 0) / autonomias.length : 0
+  };
+}
+
+function garagemRegistrarEntradaReserva(combustiveis, saldo, odometro, consumo) {
+  const ultimo = [...combustiveis].reverse().find((registro) => registro.consumoValido);
+  if (!usuarioAtual || !ultimo?.id || saldo === null || saldo > GARAGEM_TANQUE_RESERVA || ultimo.entradaReservaEm || garagemReservasPendentes.has(ultimo.id)) return;
+  const saldoInicial = garagemCalcularSaldoTanque(combustiveis, Number(ultimo.km)) || 0;
+  const kmEntradaReserva = Number(ultimo.km) + Math.max(0, saldoInicial - GARAGEM_TANQUE_RESERVA) * consumo;
+  const dadosReserva = {
+    entradaReservaEm: new Date().toISOString(),
+    entradaReservaKm: Math.min(Number(odometro) || Number(ultimo.km), kmEntradaReserva),
+    litrosAoEntrarNaReserva: GARAGEM_TANQUE_RESERVA
+  };
+  const referencia = doc(db, GARAGEM_COLECOES.registros, ultimo.id);
+  const configRef = doc(db, GARAGEM_COLECOES.config, usuarioAtual.uid);
+  garagemReservasPendentes.add(ultimo.id);
+  runTransaction(db, async (transacao) => {
+    const [registroSnapshot, configSnapshot] = await Promise.all([
+      transacao.get(referencia),
+      transacao.get(configRef)
+    ]);
+    if (!registroSnapshot.exists() || registroSnapshot.data().entradaReservaEm) return false;
+    const registrosAtualizados = garagemRegistros.map((registro) =>
+      registro.id === ultimo.id ? { ...registro, ...dadosReserva } : registro
+    );
+    const estatisticasCombustivel = garagemCalcularEstatisticasCombustivel(registrosAtualizados);
+    transacao.update(referencia, dadosReserva);
+    transacao.set(configRef, {
+      ...(configSnapshot.exists() ? configSnapshot.data() : {}),
+      userId: usuarioAtual.uid,
+      estatisticasCombustivel,
+      atualizadoEm: new Date().toISOString()
+    });
+    return true;
+  }).then((registrou) => {
+    if (!registrou) return;
+    garagemRegistros = garagemRegistros.map((registro) =>
+      registro.id === ultimo.id ? { ...registro, ...dadosReserva } : registro
+    );
+    garagemConfig = { ...garagemConfig, estatisticasCombustivel: garagemCalcularEstatisticasCombustivel(garagemRegistros) };
+    garagemAgendarRenderizacao();
+  }).catch((erro) => {
+    console.error('Falha ao registrar entrada na reserva:', erro);
+    mostrarToast('Não foi possível registrar a entrada na reserva.', 'erro');
+  }).finally(() => garagemReservasPendentes.delete(ultimo.id));
+}
+
+function garagemAtualizarPainelCombustivel(odometro = garagemConfig.odometro, combustiveis = garagemCombustiveisCalculados(), registrarReserva = true) {
+  const nivel = garagemCalcularSaldoTanque(combustiveis, odometro);
+  const consumo = garagemConsumoRecente(combustiveis);
+  const autonomiaEl = garagemElemento('garagem-tanque-autonomia');
+  const barrasEl = garagemElemento('garagem-tanque-barras');
+  const alertaEl = garagemElemento('garagem-tanque-alerta');
+  const reservaEl = garagemElemento('garagem-tanque-para-reserva');
+  const tendenciaEl = garagemElemento('garagem-autonomia-tendencia');
+  const reservaAtiva = nivel !== null && nivel <= GARAGEM_TANQUE_RESERVA;
+  const autonomiaCalculada = garagemCalcularAutonomiaEstimada(nivel, consumo);
+  const autonomiaInconsistente = autonomiaCalculada.inconsistente;
+  const autonomiaLimitada = autonomiaCalculada.limitada;
+  const autonomia = autonomiaCalculada.valor;
+
+  garagemAtualizarContador('garagem-tanque-litros', nivel, 'tanque', '— L / 13,6 L');
+  barrasEl.setAttribute('aria-valuenow', nivel === null ? '0' : nivel.toFixed(1));
+  const combustivelUtil = nivel === null ? 0 : Math.max(0, Math.min(GARAGEM_TANQUE_UTIL, nivel - GARAGEM_TANQUE_RESERVA));
+  barrasEl.querySelectorAll('.garagem-tanque-barra i').forEach((barra, indice) => {
+    const fracao = Math.max(0, Math.min(1, (combustivelUtil - indice * 1.9) / 1.9));
+    barra.dataset.progress = String(fracao * 100);
+    barra.style.width = '0%';
+  });
+  garagemAnimarBarrasTanque(barrasEl);
+  autonomiaEl.textContent = autonomiaInconsistente
+    ? 'Autonomia inconsistente: revise os abastecimentos'
+    : autonomia === null
+      ? 'Autonomia estimada: — km'
+      : `Autonomia estimada: ${autonomiaLimitada ? 'até ' : ''}${autonomia.toFixed(0)} km`;
+  if (autonomiaInconsistente) {
+    garagemAtualizarContador('garagem-autonomia-atual', null, 'km', 'Revisar dados');
+  } else if (autonomia === null) garagemAtualizarContador('garagem-autonomia-atual', null, 'km');
+  else if (autonomiaLimitada) {
+    garagemAtualizarContador('garagem-autonomia-atual', null, 'km', `≤ ${autonomia.toFixed(0)} km`);
+  } else garagemAtualizarContador('garagem-autonomia-atual', autonomia, 'km');
+  alertaEl.classList.toggle('ativo', reservaAtiva);
+  if (reservaAtiva) {
+    const autonomiaReserva = consumo > 0 ? nivel * consumo : null;
+    alertaEl.innerHTML = `<strong>NA RESERVA · F-TRIP</strong><span>${nivel.toFixed(1).replace('.', ',')} L restantes</span><span>${autonomiaReserva === null ? 'Autonomia: — km' : `Autonomia da reserva: ${autonomiaReserva.toFixed(0)} km`}</span>`;
+    reservaEl.textContent = 'Reserva ativa: abasteça assim que possível.';
+  } else {
+    alertaEl.innerHTML = '';
+    const litrosAteReserva = nivel === null ? 0 : Math.max(0, nivel - GARAGEM_TANQUE_RESERVA);
+    const kmAteReserva = consumo > 0 ? litrosAteReserva * consumo : null;
+    reservaEl.textContent = nivel === null
+      ? 'Registre um abastecimento para estimar a entrada na reserva.'
+      : `Faltam ${kmAteReserva === null ? '—' : kmAteReserva.toFixed(0)} km (${litrosAteReserva.toFixed(1).replace('.', ',')} L) para entrar na reserva.`;
+  }
+  const tanquesValidos = combustiveis.filter((registro) => registro.consumoValido);
+  const ultimoConsumo = tanquesValidos[tanquesValidos.length - 1];
+  const consumoAnterior = tanquesValidos[tanquesValidos.length - 2];
+  tendenciaEl.className = 'garagem-autonomia-tendencia';
+  if (!ultimoConsumo) {
+    tendenciaEl.textContent = 'Aguardando abastecimentos';
+  } else if (!consumoAnterior || Math.abs(ultimoConsumo.media - consumoAnterior.media) < 0.01) {
+    tendenciaEl.textContent = '→ Consumo estável';
+  } else if (ultimoConsumo.media > consumoAnterior.media) {
+    tendenciaEl.classList.add('tendencia-alta');
+    tendenciaEl.textContent = `↑ Eficiência +${(ultimoConsumo.media - consumoAnterior.media).toFixed(1)} km/L`;
+  } else {
+    tendenciaEl.classList.add('tendencia-baixa');
+    tendenciaEl.textContent = `↓ Eficiência ${(ultimoConsumo.media - consumoAnterior.media).toFixed(1)} km/L`;
+  }
+  if (autonomiaInconsistente) {
+    tendenciaEl.className = 'garagem-autonomia-tendencia tendencia-baixa';
+    tendenciaEl.textContent = '⚠ Revise KM e litros registrados';
+  }
+  if (registrarReserva && reservaAtiva) garagemRegistrarEntradaReserva(combustiveis, nivel, odometro, consumo);
 }
 
 function garagemAtualizarPreviewCombustivel() {
@@ -6309,17 +6945,40 @@ function garagemAtualizarPreviewCombustivel() {
   const litros = Number(garagemElemento('garagem-combustivel-litros').value);
   const valor = Number(garagemElemento('garagem-combustivel-valor').value);
   const idAtual = garagemElemento('garagem-combustivel-id').value;
-  const anterior = garagemCombustiveisCalculados()
-    .filter((registro) => registro.id !== idAtual && Number(registro.km) < km)
-    .sort((a, b) => Number(b.km) - Number(a.km))[0];
-  if (!anterior || !Number.isFinite(km) || km <= 0) {
-    garagemElemento('garagem-combustivel-calculo').textContent = 'A média será calculada a partir do próximo abastecimento.';
-    return;
-  }
-  const rodado = Math.max(0, km - Number(anterior.km));
-  const media = rodado > 0 && litros > 0 ? `${(rodado / litros).toFixed(2)} km/L` : '— km/L';
-  const custo = rodado > 0 && Number.isFinite(valor) ? (valor / rodado).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' }) : '—';
-  garagemElemento('garagem-combustivel-calculo').textContent = `${garagemFormatarKm(rodado)} desde o último abastecimento · Média: ${media} · Custo: ${custo}/km`;
+  const data = garagemElemento('garagem-combustivel-data').value;
+  const criadoEm = garagemRegistros.find((registro) => registro.id === idAtual)?.criadoEm || new Date().toISOString();
+  const registroAtual = { data, km, criadoEm };
+  const combustiveis = garagemCombustiveisCalculados()
+    .filter((registro) => registro.id !== idAtual && garagemCompararRegistrosCronologicamente(registro, registroAtual) < 0);
+  const anterior = [...combustiveis].reverse().find((registro) => registro.consumoValido) || combustiveis[0];
+  const kmAnterior = Number(anterior?.km);
+  const rodado = anterior && Number.isFinite(km) && Number.isFinite(kmAnterior) ? km - kmAnterior : null;
+  const intervalo = anterior ? garagemValidarIntervaloCombustivel(rodado, litros) : null;
+  const media = !anterior
+    ? 'Marco inicial'
+    : intervalo.valido
+      ? `${intervalo.media.toFixed(2)} km/L`
+      : 'Revisar KM/litros';
+  const custo = intervalo?.valido && Number.isFinite(valor)
+    ? (valor / rodado).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })
+    : '—';
+  const saldoAntes = anterior ? garagemCalcularSaldoTanque(combustiveis, km) || 0 : 0;
+  const tanqueCheio = garagemElemento('garagem-combustivel-tanque-cheio').checked;
+  const litrosValidos = Number.isFinite(litros) ? Math.max(0, litros) : 0;
+  const somaEstimativa = saldoAntes + litrosValidos;
+  const saldoDepois = tanqueCheio ? GARAGEM_TANQUE_CAPACIDADE : Math.min(GARAGEM_TANQUE_CAPACIDADE, somaEstimativa);
+  const resumoTanque = tanqueCheio
+    ? 'tanque cheio: 13,6 L'
+    : `estimativa após abastecer: ${saldoDepois.toFixed(1).replace('.', ',')} L${somaEstimativa > GARAGEM_TANQUE_CAPACIDADE + GARAGEM_TANQUE_TOLERANCIA ? ' · estimativa acima da capacidade; confira os dados' : ''}`;
+  const distancia = !anterior
+    ? 'Marco inicial'
+    : Number.isFinite(rodado) && rodado > 0
+      ? `+ ${garagemFormatarKm(rodado)} desde o último abastecimento`
+      : 'Odômetro inconsistente';
+  const mensagem = anterior
+    ? `${distancia} · Média: ${media} · Custo: ${custo}/km · ${resumoTanque}`
+    : `Este será o marco inicial de quilometragem · ${resumoTanque}`;
+  garagemElemento('garagem-combustivel-calculo').textContent = mensagem;
 }
 
 function garagemDataFiltrada(data) {
@@ -6330,16 +6989,172 @@ function garagemDataFiltrada(data) {
   return (!mes || partes[1] === mes) && (!ano || partes[0] === ano);
 }
 
+function garagemAtualizarDataOdometro() {
+  const atualizadoEm = garagemConfig.odometroAtualizadoEm;
+  const texto = garagemElemento('garagem-odo-atualizacao');
+  if (!atualizadoEm) {
+    texto.textContent = 'Última atualização: não registrada';
+    texto.classList.remove('garagem-alerta');
+    return;
+  }
+  const atualizado = new Date(atualizadoEm);
+  if (Number.isNaN(atualizado.getTime())) {
+    texto.textContent = 'Última atualização: não registrada';
+    texto.classList.remove('garagem-alerta');
+    return;
+  }
+  const dias = Math.floor(Math.max(0, Date.now() - atualizado.getTime()) / 86400000);
+  texto.textContent = `Última atualização: ${garagemFormatarDataBR(atualizadoEm)} · há ${dias} ${dias === 1 ? 'dia' : 'dias'}`;
+  texto.classList.toggle('garagem-alerta', dias > 15);
+}
+
+function garagemAtualizarResumoPreventivas() {
+  const opcoes = [
+    { id: 'calibragem', nome: 'Calibragem de pneu' },
+    { id: 'oleo_corrente', nome: 'Óleo de corrente' },
+    { id: 'aperto_corrente', nome: 'Aperto de corrente' }
+  ];
+  const lista = garagemElemento('garagem-preventivas-resumo');
+  lista.innerHTML = opcoes.map((opcao) => {
+    const registros = garagemRegistros
+      .filter((registro) => registro.tipo === 'preventiva' && registro.categoria === opcao.id)
+      .sort((a, b) => String(b.criadoEm || b.data || '').localeCompare(String(a.criadoEm || a.data || '')));
+    const ultimo = registros[0];
+    if (!ultimo) {
+      return `<article class="garagem-preventiva-item"><strong>${opcao.nome}</strong><span>Nenhuma checagem registrada</span></article>`;
+    }
+    const kmDesde = Math.max(0, Number(garagemConfig.odometro || 0) - Number(ultimo.km || 0));
+    const diasDesde = garagemDiasEntre(ultimo.data);
+    return `<article class="garagem-preventiva-item"><strong>${opcao.nome}</strong><span>Última: ${garagemFormatarDataBR(ultimo.data)} · ${garagemFormatarKm(ultimo.km)}</span><small>Desde então: +${garagemFormatarKm(kmDesde)} · ${diasDesde === null ? '—' : `${diasDesde} ${diasDesde === 1 ? 'dia' : 'dias'}`}</small></article>`;
+  }).join('');
+}
+
+function garagemAtualizarBarraBI(id, valor, limite) {
+  const barra = garagemElemento(id);
+  const percentual = Number.isFinite(valor) && valor > 0
+    ? Math.max(0, Math.min(100, (valor / limite) * 100))
+    : 0;
+  barra.setAttribute('aria-valuenow', String(Math.round(percentual)));
+  barra.querySelector('i').dataset.progress = String(percentual);
+}
+
+function garagemAtualizarIndicadoresBI(combustiveis) {
+  const tanquesValidos = combustiveis.filter((registro) => registro.consumoValido);
+  const distanciaValida = tanquesValidos.reduce((total, registro) => total + registro.kmDesdeAnterior, 0);
+  const ultimoAbastecimentoValido = tanquesValidos[tanquesValidos.length - 1];
+  const diasTanque = tanquesValidos
+    .map((registro) => garagemDiasEntre(registro.dataReferenciaAnterior, registro.data))
+    .filter((dias) => dias !== null);
+  const mediaDiasTanque = diasTanque.length
+    ? diasTanque.reduce((total, dias) => total + dias, 0) / diasTanque.length
+    : null;
+  const kmTanqueAtual = ultimoAbastecimentoValido
+    ? Math.max(0, Number(garagemConfig.odometro || 0) - Number(ultimoAbastecimentoValido.km))
+    : null;
+
+  const cuidados = garagemRegistros
+    .filter((registro) => registro.tipo !== 'combustivel')
+    .sort(garagemCompararRegistrosCronologicamente);
+  const cuidadosComData = cuidados.filter((registro) => garagemDiasEntre(registro.data, registro.data) !== null);
+  const ultimaManutencao = cuidadosComData[cuidadosComData.length - 1];
+  const diasDesdeManutencao = ultimaManutencao ? garagemDiasEntre(ultimaManutencao.data) : null;
+  const totalDiasCuidados = cuidadosComData.length > 1
+    ? garagemDiasEntre(cuidadosComData[0].data, new Date(`${cuidadosComData[cuidadosComData.length - 1].data}T12:00:00`))
+    : null;
+  const mediaDiasCuidados = totalDiasCuidados !== null
+    ? totalDiasCuidados / cuidadosComData.length
+    : null;
+  const cuidadosComKm = cuidados.filter((registro) =>
+    registro.km !== null && registro.km !== undefined && registro.km !== '' && Number.isFinite(Number(registro.km))
+  );
+  const distanciasCuidados = cuidadosComKm.slice(1).map((registro, indice) =>
+    Number(registro.km) - Number(cuidadosComKm[indice].km)
+  ).filter((distancia) => distancia >= 0);
+  const mediaKmCuidados = distanciasCuidados.length
+    ? distanciasCuidados.reduce((total, distancia) => total + distancia, 0) / distanciasCuidados.length
+    : null;
+
+  const custoCombustivelValido = tanquesValidos.reduce((total, registro) => {
+    const valor = Number(registro.valor);
+    return total + (Number.isFinite(valor) && valor > 0 ? valor : 0);
+  }, 0);
+  const custoServicos = garagemRegistros
+    .filter((registro) => registro.tipo !== 'combustivel')
+    .reduce((total, registro) => {
+      const valor = Number(registro.valor);
+      return total + (Number.isFinite(valor) && valor > 0 ? valor : 0);
+    }, 0);
+  const custoPorKm = distanciaValida > 0 ? (custoCombustivelValido + custoServicos) / distanciaValida : null;
+  const recordeEconomia = tanquesValidos.reduce((melhor, registro) =>
+    !melhor || registro.media > melhor.media ? registro : melhor, null);
+  const dataInicio = tanquesValidos[0]?.dataReferenciaAnterior;
+  const dataFim = ultimoAbastecimentoValido?.data;
+  const diasNoPeriodo = dataInicio && dataFim
+    ? (garagemDataMillis(dataFim) - garagemDataMillis(dataInicio)) / 86400000
+    : 0;
+  const kmDiarios = diasNoPeriodo > 0 ? distanciaValida / diasNoPeriodo : null;
+  const custoCombustivelPorKm = distanciaValida > 0 ? custoCombustivelValido / distanciaValida : null;
+  const previsaoMensal = kmDiarios !== null && custoCombustivelPorKm !== null
+    ? kmDiarios * 30 * custoCombustivelPorKm
+    : null;
+  const formatarNumero = (numero, casas = 1) => numero.toLocaleString('pt-BR', {
+    minimumFractionDigits: casas,
+    maximumFractionDigits: casas
+  });
+  const formatarMoeda = (numero) => numero.toLocaleString('pt-BR', {
+    style: 'currency',
+    currency: 'BRL'
+  });
+
+  garagemAtualizarContador('garagem-bi-abastecimento-valor', mediaDiasTanque, 'dias', '—');
+  garagemElemento('garagem-bi-abastecimento-detalhe').textContent = ultimoAbastecimentoValido
+    ? `Há ${garagemFormatarKm(kmTanqueAtual)} sem abastecer · Último: ${garagemFormatarDataBR(ultimoAbastecimentoValido.data)}`
+    : 'Aguardando abastecimentos válidos';
+  garagemElemento('garagem-bi-abastecimento-status').textContent = tanquesValidos.length > 1 ? 'Ritmo calculado' : 'Poucos dados';
+
+  const formatarIntervalo = (numero) => Number(numero.toFixed(1)).toLocaleString('pt-BR', { maximumFractionDigits: 1 });
+  garagemAtualizarContador('garagem-bi-manutencao-valor', ultimaManutencao ? diasDesdeManutencao : null, 'diasUltima', 'Sem registros');
+  garagemElemento('garagem-bi-manutencao-detalhe').textContent = ultimaManutencao
+    ? `Há ${garagemFormatarKm(Math.max(0, Number(garagemConfig.odometro || 0) - Number(ultimaManutencao.km || 0)))} sem manutenção · Intervalo médio: ${mediaDiasCuidados === null ? 'aguardando mais registros' : `a cada ${formatarIntervalo(mediaDiasCuidados)} dias`} · KM médios entre serviços: ${mediaKmCuidados === null ? '—' : garagemFormatarKm(mediaKmCuidados)}`
+    : 'Registre uma manutenção ou cuidado preventivo';
+  garagemElemento('garagem-bi-manutencao-status').textContent = `${cuidadosComData.length} ${cuidadosComData.length === 1 ? 'registro' : 'registros'}`;
+
+  garagemAtualizarContador('garagem-bi-custo-valor', custoPorKm, 'moedaKm', '—');
+  garagemElemento('garagem-bi-custo-detalhe').textContent = distanciaValida > 0
+    ? 'Combustível e serviços ÷ distância dos tanques válidos'
+    : 'Aguardando distância válida';
+  garagemElemento('garagem-bi-custo-status').textContent = custoPorKm === null ? 'Sem base' : 'Custo estimado';
+
+  garagemAtualizarContador('garagem-bi-recorde-valor', recordeEconomia?.media ?? null, 'kmL', '—');
+  garagemElemento('garagem-bi-recorde-detalhe').textContent = recordeEconomia
+    ? `Melhor tanque válido · ${garagemFormatarDataBR(recordeEconomia.data)}`
+    : 'Nenhum tanque válido registrado';
+  garagemElemento('garagem-bi-recorde-status').textContent = recordeEconomia ? 'Recorde válido' : 'Sem dados';
+
+  garagemAtualizarContador('garagem-bi-previsao-valor', previsaoMensal, 'moedaMes', '—');
+  garagemElemento('garagem-bi-previsao-detalhe').textContent = kmDiarios === null
+    ? 'Precisa de abastecimentos válidos em datas diferentes'
+    : `Base: ${formatarNumero(kmDiarios)} km/dia · projeção de 30 dias`;
+  garagemElemento('garagem-bi-previsao-status').textContent = previsaoMensal === null ? 'Sem base' : 'Projeção';
+
+  garagemAtualizarBarraBI('garagem-bi-abastecimento-barra', mediaDiasTanque, 30);
+  garagemAtualizarBarraBI('garagem-bi-manutencao-barra', mediaKmCuidados, 10000);
+  garagemAtualizarBarraBI('garagem-bi-custo-barra', custoPorKm, 1);
+  garagemAtualizarBarraBI('garagem-bi-recorde-barra', recordeEconomia?.media || 0, GARAGEM_CONSUMO_MAXIMO_VALIDO_KM_L);
+  garagemAtualizarBarraBI('garagem-bi-previsao-barra', previsaoMensal, 1000);
+}
+
 function garagemRenderizarDashboard() {
   const combustiveis = garagemCombustiveisCalculados();
-  const totalLitros = combustiveis.filter((item) => item.kmDesdeAnterior > 0).reduce((total, item) => total + Number(item.litros || 0), 0);
-  const totalRodado = combustiveis.reduce((total, item) => total + item.kmDesdeAnterior, 0);
-  const totalRodadoFiltrado = combustiveis.filter((item) => garagemDataFiltrada(item.data)).reduce((total, item) => total + item.kmDesdeAnterior, 0);
+  const totalRodadoFiltrado = combustiveis
+    .filter((item) => garagemDataFiltrada(item.data) && Number.isFinite(item.kmDesdeAnterior) && item.kmDesdeAnterior > 0)
+    .reduce((total, item) => total + item.kmDesdeAnterior, 0);
   const gastosFiltrados = garagemRegistros.filter((item) => garagemDataFiltrada(item.data)).reduce((total, item) => total + Number(item.valor || 0), 0);
   const viagensFiltradas = garagemViagens.filter((item) => garagemDataFiltrada(item.data));
   const viagensKm = viagensFiltradas.reduce((total, item) => total + Number(item.distanciaKm || 0), 0);
-  garagemElemento('garagem-odo-valor').textContent = garagemFormatarKm(garagemConfig.odometro);
+  garagemAtualizarContador('garagem-odo-valor', Number(garagemConfig.odometro || 0), 'km');
   garagemElemento('garagem-odo-input').value = garagemConfig.odometro || '';
+  garagemAtualizarDataOdometro();
   const monitorOleo = (garagemConfig.monitores || []).find((monitor) =>
     normalizarTexto(monitor.id) === 'oleo' || normalizarTexto(monitor.nome).includes('oleo')
   );
@@ -6347,19 +7162,22 @@ function garagemRenderizarDashboard() {
   const oleoAlerta = garagemElemento('garagem-oleo-alerta');
   const estadoOleo = monitorOleo ? garagemMonitorEstado(monitorOleo) : null;
   if (estadoOleo?.excedido > 0) {
-    oleoRestante.textContent = `+${garagemFormatarKm(estadoOleo.excedido)} vencido`;
+    garagemAtualizarContador('garagem-oleo-restante', null, 'km', `+${garagemFormatarKm(estadoOleo.excedido)} vencido`);
     oleoRestante.classList.add('garagem-alerta-texto');
     oleoAlerta.textContent = `⚠️ Passou ${garagemFormatarKm(estadoOleo.excedido)} do limite!`;
     oleoAlerta.classList.add('garagem-alerta');
   } else {
-    oleoRestante.textContent = estadoOleo ? garagemFormatarKm(estadoOleo.restante) : '— km';
+    garagemAtualizarContador('garagem-oleo-restante', estadoOleo ? estadoOleo.restante : null, 'km', '— km');
     oleoRestante.classList.remove('garagem-alerta-texto');
     oleoAlerta.textContent = 'restantes';
     oleoAlerta.classList.remove('garagem-alerta');
   }
-  garagemElemento('garagem-media-consumo').textContent = totalLitros > 0 && totalRodado > 0 ? `${(totalRodado / totalLitros).toFixed(1)} km/L` : '— km/L';
-  garagemElemento('garagem-total-rodado').textContent = garagemFormatarKm(totalRodadoFiltrado + viagensKm);
-  garagemElemento('garagem-total-gasto').textContent = gastosFiltrados.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+  garagemAtualizarMediaGeral(combustiveis);
+  garagemAtualizarPainelCombustivel(garagemConfig.odometro, combustiveis);
+  garagemAtualizarIndicadoresBI(combustiveis);
+  garagemAtualizarResumoPreventivas();
+  garagemAtualizarContador('garagem-total-rodado', totalRodadoFiltrado + viagensKm, 'km');
+  garagemAtualizarContador('garagem-total-gasto', gastosFiltrados, 'moeda');
   const datas = [...garagemRegistros, ...garagemViagens].map((item) => item.data).filter(Boolean);
   const meses = [...new Set(datas.map((data) => data.slice(5, 7)))].sort();
   const anos = [...new Set(datas.map((data) => data.slice(0, 4)))].sort().reverse();
@@ -6374,59 +7192,435 @@ function garagemRenderizarDashboard() {
   garagemRenderizarMonitores();
 }
 
+function garagemRenderizarOrdenacaoLogbook() {
+  const container = garagemElemento('garagem-logbook-ordenacao');
+  const opcoes = garagemFiltroLogbook === 'combustivel'
+    ? [
+      ['recentes', 'Mais recentes'],
+      ['melhor-consumo', 'Melhor autonomia / Maior km/L'],
+      ['maior-distancia', 'Maior distância no tanque'],
+      ['menor-preco', 'Mais barato (R$/L)']
+    ]
+    : garagemFiltroLogbook === 'manutencao'
+      ? [
+        ['recentes', 'Mais recentes'],
+        ['maior-gasto', 'Maior gasto (R$)'],
+        ['menor-gasto', 'Menor gasto (R$)']
+      ]
+      : [];
+  if (!opcoes.some(([valor]) => valor === garagemOrdenacaoLogbook)) garagemOrdenacaoLogbook = 'recentes';
+  container.classList.toggle('escondido', opcoes.length === 0);
+  container.innerHTML = opcoes.map(([valor, rotulo]) =>
+    `<button type="button" class="garagem-logbook-ordenacao-btn${garagemOrdenacaoLogbook === valor ? ' active' : ''}" data-garagem-logbook-sort="${valor}" aria-pressed="${garagemOrdenacaoLogbook === valor}">${rotulo}</button>`
+  ).join('');
+}
+
+function garagemCompararLogbook(a, b) {
+  const recente = -garagemCompararRegistrosCronologicamente(a, b);
+  if (garagemOrdenacaoLogbook === 'recentes') return recente;
+  if (garagemOrdenacaoLogbook === 'maior-gasto') return (Number(b.valor) || 0) - (Number(a.valor) || 0) || recente;
+  if (garagemOrdenacaoLogbook === 'menor-gasto') return (Number(a.valor) || 0) - (Number(b.valor) || 0) || recente;
+  if (a.tipo !== 'combustivel') return recente;
+
+  const validade = Number(Boolean(b.consumoValido)) - Number(Boolean(a.consumoValido));
+  if (validade) return validade;
+  if (garagemOrdenacaoLogbook === 'melhor-consumo') return (b.media || 0) - (a.media || 0) || recente;
+  if (garagemOrdenacaoLogbook === 'maior-distancia') return (b.kmDesdeAnterior || 0) - (a.kmDesdeAnterior || 0) || recente;
+  if (garagemOrdenacaoLogbook === 'menor-preco') return (a.precoPorLitro || 0) - (b.precoPorLitro || 0) || recente;
+  return recente;
+}
+
 function garagemRenderizarLogbook() {
+  garagemRenderizarOrdenacaoLogbook();
   const combustiveis = garagemCombustiveisCalculados();
   const registros = [
     ...garagemRegistros.filter((item) => item.tipo !== 'combustivel'),
     ...combustiveis
-  ].sort((a, b) => garagemDataMillis(b.data) - garagemDataMillis(a.data));
-  const totalPaginas = Math.max(1, Math.ceil(registros.length / GARAGEM_POR_PAGINA));
+  ];
+  const registrosFiltrados = registros.filter((registro) =>
+    garagemFiltroLogbook === 'todos'
+    || (garagemFiltroLogbook === 'combustivel' ? registro.tipo === 'combustivel' : registro.tipo !== 'combustivel')
+  ).sort(garagemCompararLogbook);
+  const totalPaginas = Math.max(1, Math.ceil(registrosFiltrados.length / GARAGEM_POR_PAGINA));
   garagemPaginaLogbook = Math.min(garagemPaginaLogbook, totalPaginas);
-  const pagina = registros.slice((garagemPaginaLogbook - 1) * GARAGEM_POR_PAGINA, garagemPaginaLogbook * GARAGEM_POR_PAGINA);
+  const pagina = registrosFiltrados.slice((garagemPaginaLogbook - 1) * GARAGEM_POR_PAGINA, garagemPaginaLogbook * GARAGEM_POR_PAGINA);
   const lista = garagemElemento('garagem-logbook-lista');
   lista.innerHTML = pagina.length ? pagina.map((item) => {
-    const combustivel = item.tipo === 'combustivel';
-    const titulo = combustivel ? 'Abastecimento' : item.nome || 'Manutenção';
-    const detalhe = combustivel
-      ? `${item.data || 'Sem data'} · ${garagemFormatarKm(item.km)} · ${Number(item.litros || 0).toFixed(2)} L · ${item.media ? `${item.media.toFixed(2)} km/L · ${item.custoKm.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })}/km` : 'Sem abastecimento anterior'}`
-      : `${item.data || 'Sem data'} · ${garagemFormatarKm(item.km)} · Peças/serviço`;
-    return `<article class="garagem-entry"><div class="garagem-entry-main"><strong>${garagemEscapar(titulo)}</strong><span>${garagemEscapar(detalhe)} · ${Number(item.valor || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })}</span></div><div class="garagem-entry-actions"><button type="button" class="btn-secundario btn-sm" data-garagem-editar="${item.id}" data-garagem-tipo="${item.tipo}">Editar</button><button type="button" class="btn-perigo btn-sm" data-garagem-excluir="${item.id}">Excluir</button></div></article>`;
-  }).join('') : '<p class="garagem-empty">Nenhum abastecimento ou serviço cadastrado.</p>';
+    if (item.tipo === 'combustivel') {
+      const precoLitro = item.precoPorLitro.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+      const valorNumerico = Number(item.valor);
+      const valorTotal = Number.isFinite(valorNumerico)
+        ? valorNumerico.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })
+        : '—';
+      const kmNumerico = Number(item.km);
+      const litrosNumericos = Number(item.litros);
+      const odometro = Number.isFinite(kmNumerico) && kmNumerico >= 0 ? garagemFormatarKm(kmNumerico) : '— km';
+      const litrosTexto = Number.isFinite(litrosNumericos) && litrosNumericos >= 0
+        ? `${litrosNumericos.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} L`
+        : '— L';
+      const media = item.marcoInicial
+        ? 'Marco inicial'
+        : item.consumoValido
+          ? `${item.media.toFixed(2).replace('.', ',')} km/L`
+          : 'Revisar dados';
+      const distancia = item.marcoInicial
+        ? 'Marco inicial de quilometragem'
+        : Number.isFinite(item.kmDesdeAnterior) && item.kmDesdeAnterior > 0
+          ? `+ ${garagemFormatarKm(item.kmDesdeAnterior)} neste tanque`
+          : 'Odômetro inconsistente';
+      const motivoInvalido = {
+        odometro_inconsistente: 'KM atual deve ser maior que o abastecimento anterior.',
+        litros_invalidos: 'Litros inválidos ou acima da capacidade de 13,6 L.',
+        consumo_acima_faixa: `Consumo acima de ${GARAGEM_CONSUMO_MAXIMO_VALIDO_KM_L} km/L; excluído das médias.`
+      }[item.motivoConsumoInvalido];
+      const aviso = (!item.consumoValido && (motivoInvalido || !item.quantidadeLitrosValida))
+        ? `<p class="garagem-entry-validacao">${garagemEscapar(motivoInvalido || 'Verifique os dados deste abastecimento.')}</p>`
+        : '';
+      return `<article class="garagem-entry garagem-entry-abastecimento">
+        <header class="garagem-entry-head"><div><span class="garagem-entry-tag">Abastecimento</span><time>${garagemFormatarDataBR(item.data)}</time></div><div class="garagem-entry-actions"><button type="button" class="btn-secundario btn-sm" data-garagem-editar="${item.id}" data-garagem-tipo="${item.tipo}">Editar</button><button type="button" class="btn-perigo btn-sm" data-garagem-excluir="${item.id}">Excluir</button></div></header>
+        <h4>${garagemEscapar(distancia)}</h4>
+        <div class="garagem-entry-metricas"><div><span>Odômetro</span><strong>${odometro}</strong></div><div><span>Litros</span><strong>${litrosTexto}</strong></div><div><span>Preço por litro</span><strong>${precoLitro}/L</strong></div><div><span>Valor total</span><strong>${valorTotal}</strong></div><div><span>Média do período</span><strong>${media}</strong></div></div>${aviso}
+      </article>`;
+    }
+
+    const preventiva = item.tipo === 'preventiva';
+    const titulo = preventiva ? item.nome : item.nome || 'Manutenção';
+    const registrosPreventiva = preventiva
+      ? garagemRegistros.filter((registro) => registro.tipo === 'preventiva' && registro.categoria === item.categoria)
+        .sort((a, b) => String(a.criadoEm || a.data || '').localeCompare(String(b.criadoEm || b.data || '')))
+      : [];
+    const indicePreventiva = preventiva ? registrosPreventiva.findIndex((registro) => registro.id === item.id) : -1;
+    const registroAnterior = preventiva && indicePreventiva > 0 ? registrosPreventiva[indicePreventiva - 1] : null;
+    const diferencaKm = registroAnterior ? Math.max(0, Number(item.km || 0) - Number(registroAnterior.km || 0)) : null;
+    const diasEntreChecks = registroAnterior ? garagemDiasEntre(registroAnterior.data, new Date(`${item.data}T12:00:00`)) : null;
+    const pressao = preventiva && item.categoria === 'calibragem'
+      ? [item.pressaoDianteira ? `Dianteira ${item.pressaoDianteira} PSI` : '', item.pressaoTraseira ? `Traseira ${item.pressaoTraseira} PSI` : ''].filter(Boolean).join(' · ')
+      : '';
+    const detalhesPreventiva = preventiva
+      ? `<p class="garagem-entry-detail">${pressao ? garagemEscapar(pressao) : 'Checagem registrada'}</p><p class="garagem-entry-detail">${diferencaKm === null ? 'Primeira checagem' : `+ ${garagemFormatarKm(diferencaKm)} desde a anterior`} · ${diasEntreChecks === null ? '—' : `${diasEntreChecks} ${diasEntreChecks === 1 ? 'dia' : 'dias'} desde a anterior`}</p>`
+      : `<p class="garagem-entry-detail">${Number(item.valor || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })} · Peças / serviço</p>`;
+    const editarButton = preventiva
+      ? `<button type="button" class="btn-secundario btn-sm" data-garagem-editar-preventiva="${item.id}">Editar</button>`
+      : `<button type="button" class="btn-secundario btn-sm" data-garagem-editar="${item.id}" data-garagem-tipo="${item.tipo}">Editar</button>`;
+    return `<article class="garagem-entry garagem-entry-manutencao"><header class="garagem-entry-head"><div><span class="garagem-entry-tag">${preventiva ? 'Preventiva' : 'Manutenção'}</span><time>${garagemFormatarDataBR(item.data)}</time></div><div class="garagem-entry-actions">${editarButton}<button type="button" class="btn-perigo btn-sm" data-garagem-excluir="${item.id}">Excluir</button></div></header><h4>${garagemEscapar(titulo)}</h4><p class="garagem-entry-detail">${garagemFormatarKm(item.km)}</p>${detalhesPreventiva}</article>`;
+  }).join('') : `<p class="garagem-empty">${garagemFiltroLogbook === 'combustivel' ? 'Nenhum abastecimento registrado.' : garagemFiltroLogbook === 'manutencao' ? 'Nenhuma manutenção registrada.' : 'Nenhum abastecimento ou serviço cadastrado.'}</p>`;
   garagemElemento('garagem-logbook-page').textContent = `Página ${garagemPaginaLogbook} de ${totalPaginas}`;
   garagemElemento('garagem-logbook-prev').disabled = garagemPaginaLogbook <= 1;
   garagemElemento('garagem-logbook-next').disabled = garagemPaginaLogbook >= totalPaginas;
+  garagemAnimarCardsGaragem(garagemElemento('garagem-manutencao'));
+}
+
+function garagemCalcularCustoMedioCombustivel() {
+  const combustiveis = garagemCombustiveisCalculados();
+  const abastecimentos = combustiveis.filter((registro) =>
+    registro.quantidadeLitrosValida && Number.isFinite(Number(registro.valor)) && Number(registro.valor) >= 0
+  );
+  const litros = abastecimentos.reduce((total, registro) => total + Number(registro.litros), 0);
+  const valor = abastecimentos.reduce((total, registro) => total + Number(registro.valor), 0);
+  const consumoKmL = garagemConsumoRecente(combustiveis);
+  return {
+    consumoKmL,
+    precoMedio: litros > 0 ? valor / litros : null
+  };
+}
+
+function garagemEstimarCustoViagem(viagem, baseCombustivel = garagemCalcularCustoMedioCombustivel()) {
+  const distancia = Number(viagem.distanciaKm);
+  if (!Number.isFinite(distancia) || distancia <= 0 || baseCombustivel.consumoKmL <= 0 || baseCombustivel.precoMedio === null) return null;
+  const litros = distancia / baseCombustivel.consumoKmL;
+  return { litros, custo: litros * baseCombustivel.precoMedio };
 }
 
 function garagemAtualizarEstatisticasViagens() {
-  const distancia = garagemViagens.reduce((total, viagem) => total + Number(viagem.distanciaKm || 0), 0);
-  const velocidade = garagemViagens.reduce((max, viagem) => Math.max(max, Number(viagem.velocidadeMaxima || 0)), 0);
-  const tempo = garagemViagens.reduce((total, viagem) => total + Number(viagem.duracaoSegundos || 0), 0);
-  garagemElemento('garagem-trip-count').textContent = String(garagemViagens.length);
-  garagemElemento('garagem-trip-distance').textContent = garagemFormatarKm(distancia);
-  garagemElemento('garagem-trip-speed').textContent = `${velocidade.toFixed(0)} km/h`;
-  garagemElemento('garagem-trip-duration').textContent = garagemFormatarDuracao(tempo);
+  const distancia = garagemViagens.reduce((total, viagem) => total + Math.max(0, Number(viagem.distanciaKm) || 0), 0);
+  const velocidade = garagemViagens.reduce((max, viagem) => Math.max(max, Number(viagem.velocidadeMaxima) || 0), 0);
+  const maiorRolê = garagemViagens.reduce((maior, viagem) => Math.max(maior, Number(viagem.distanciaKm) || 0), 0);
+  const tempo = garagemViagens.reduce((total, viagem) => total + Math.max(0, Number(viagem.duracaoSegundos) || 0), 0);
+  const baseCombustivel = garagemCalcularCustoMedioCombustivel();
+  const custos = garagemViagens.map((viagem) => garagemEstimarCustoViagem(viagem, baseCombustivel)).filter(Boolean);
+  const gastoEstimado = custos.reduce((total, item) => total + item.custo, 0);
+  const litrosEstimados = custos.reduce((total, item) => total + item.litros, 0);
+  garagemAtualizarContador('garagem-trip-count', garagemViagens.length, 'inteiro');
+  garagemAtualizarContador('garagem-trip-distance', distancia, 'km');
+  if (velocidade > 0) {
+    garagemElemento('garagem-trip-record-label').textContent = 'Velocidade máxima';
+    garagemAtualizarContador('garagem-trip-speed', velocidade, 'velocidade');
+  } else {
+    garagemElemento('garagem-trip-record-label').textContent = 'Maior Rolê';
+    garagemAtualizarContador('garagem-trip-speed', maiorRolê > 0 ? maiorRolê : null, 'km', '—');
+  }
+  garagemAtualizarContador('garagem-trip-duration', tempo, 'duracao');
+  garagemAtualizarContador('garagem-trip-cost', custos.length ? gastoEstimado : null, 'moeda');
+  garagemAtualizarContador('garagem-trip-liters', custos.length ? litrosEstimados : null, 'litros', '— L');
+}
+
+function garagemUltimoRegistroChecklist(chave) {
+  const registros = garagemRegistros.filter((registro) => {
+    if (chave === 'oleo_motor') {
+      return registro.tipo === 'manutencao' &&
+        (normalizarTexto(registro.monitorId) === 'oleo' || normalizarTexto(registro.nome).includes('oleo'));
+    }
+    return registro.tipo === 'preventiva' && registro.categoria === chave;
+  }).sort(garagemCompararRegistrosCronologicamente);
+  return registros[registros.length - 1] || null;
+}
+
+function garagemRenderizarChecklistPreViagem() {
+  const itens = [
+    { chave: 'calibragem', nome: 'Pneus calibrados' },
+    { chave: 'oleo_corrente', nome: 'Corrente lubrificada' },
+    { chave: 'oleo_motor', nome: 'Nível de óleo OK' }
+  ];
+  const html = itens.map((item) => {
+    const registro = garagemUltimoRegistroChecklist(item.chave);
+    const detalhe = registro
+      ? `Último registro: há ${garagemDiasEntre(registro.data) ?? '—'} dias · ${garagemFormatarKm(Math.max(0, Number(garagemConfig.odometro || 0) - Number(registro.km || 0)))}`
+      : 'Sem registro — confira antes de sair';
+    return `<label class="garagem-trip-check-item"><input type="checkbox" value="${item.chave}"><span><strong>${item.nome}</strong><small>${detalhe}</small></span></label>`;
+  }).join('');
+  ['garagem-gps-checklist', 'garagem-manual-checklist'].forEach((id) => {
+    const container = garagemElemento(id);
+    if (container) container.innerHTML = `<strong class="garagem-trip-checklist-title">Checklist pré-rolê</strong>${html}`;
+  });
+}
+
+function garagemAtualizarPlanejadorViagem(odometro = garagemConfig.odometro) {
+  const resultado = garagemElemento('garagem-trip-plan-result');
+  const distanciaIda = Number(garagemElemento('garagem-trip-distance-input').value);
+  const distancia = distanciaIda * (garagemElemento('garagem-trip-roundtrip').checked ? 2 : 1);
+  if (!Number.isFinite(distancia) || distancia <= 0) {
+    resultado.textContent = 'Informe a distância do passeio para calcular combustível e reserva.';
+    resultado.classList.remove('garagem-trip-plan-alerta');
+    garagemAtualizarAlertaOleoPlanejado(null);
+    return;
+  }
+  const distanciaFormatada = distancia.toLocaleString('pt-BR', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+  const combustiveis = garagemCombustiveisCalculados();
+  const consumo = garagemConsumoRecente(combustiveis);
+  const nivel = garagemCalcularSaldoTanque(combustiveis, Number(odometro || 0));
+  const baseCombustivel = garagemCalcularCustoMedioCombustivel();
+  garagemAtualizarAlertaOleoPlanejado(distancia);
+  if (consumo <= 0) {
+    resultado.innerHTML = `<strong>${distanciaFormatada} km no total${garagemElemento('garagem-trip-roundtrip').checked ? ' · ida e volta' : ''}</strong><span>Registre abastecimentos válidos para estimar o combustível e o custo desta viagem.</span>`;
+    resultado.classList.remove('garagem-trip-plan-alerta');
+    return;
+  }
+  const litrosNecessarios = distancia / consumo;
+  const custo = baseCombustivel.precoMedio === null ? null : litrosNecessarios * baseCombustivel.precoMedio;
+  const temNivelTanque = nivel !== null;
+  const autonomiaAtual = temNivelTanque ? nivel * consumo : null;
+  const kmAteReserva = temNivelTanque ? Math.max(0, nivel - GARAGEM_TANQUE_RESERVA) * consumo : null;
+  const precisaAbastecer = temNivelTanque && litrosNecessarios > nivel;
+  const entraNaReserva = temNivelTanque && distancia >= kmAteReserva && nivel > GARAGEM_TANQUE_RESERVA;
+  const informacaoTanque = temNivelTanque
+    ? `<span>${precisaAbastecer ? 'Abasteça antes de sair' : 'Dá para fazer sem abastecer'} · Disponível: ${nivel.toFixed(1).replace('.', ',')} L de 13,6 L</span><span>${entraNaReserva ? `A reserva de 4,1 L começa por volta do km ${kmAteReserva.toFixed(0)} do trajeto` : nivel <= GARAGEM_TANQUE_RESERVA ? 'O tanque já está na reserva' : `Sem entrar na reserva neste rolê · autonomia até a reserva: ${kmAteReserva.toFixed(0)} km`}</span><small>Autonomia estimada atual: ${autonomiaAtual.toFixed(0)} km</small>`
+    : '<span>Não foi possível estimar o nível atual do tanque.</span>';
+  resultado.innerHTML = `<strong>${distanciaFormatada} km no total${garagemElemento('garagem-trip-roundtrip').checked ? ' · ida e volta' : ''}</strong><span>Combustível estimado: ${litrosNecessarios.toFixed(1).replace('.', ',')} L</span>${custo === null ? '<span>Registre valores de abastecimento para estimar o custo.</span>' : `<strong class="garagem-trip-plan-cost">Custo estimado: ${custo.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })}</strong>`}${informacaoTanque}<small>Consumo recente: ${consumo.toFixed(2).replace('.', ',')} km/L${baseCombustivel.precoMedio === null ? '' : ` · preço médio: ${baseCombustivel.precoMedio.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })}/L`}</small>`;
+  resultado.classList.toggle('garagem-trip-plan-alerta', precisaAbastecer || entraNaReserva || (temNivelTanque && nivel <= GARAGEM_TANQUE_RESERVA));
+}
+
+function garagemAtualizarAlertaOleoPlanejado(distancia) {
+  const status = garagemElemento('garagem-trip-oil-status');
+  const normalizar = (valor) => String(valor || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLocaleLowerCase('pt-BR');
+  const monitorOleo = (garagemConfig.monitores || []).find((monitor) => {
+    const nome = normalizar(monitor.nome);
+    return normalizar(monitor.id) === 'oleo' || nome.includes('oleo');
+  });
+  status.classList.remove('garagem-trip-oil-ok', 'garagem-trip-oil-alerta');
+  if (!monitorOleo) {
+    status.textContent = 'Não foi possível verificar o óleo: monitor de óleo não cadastrado.';
+    return;
+  }
+  const intervalo = Number(monitorOleo.intervalo);
+  if (!Number.isFinite(intervalo) || intervalo <= 0) {
+    status.textContent = 'Não foi possível verificar o óleo: intervalo de troca não configurado.';
+    return;
+  }
+  const estado = garagemMonitorEstado(monitorOleo);
+  if (!Number.isFinite(distancia) || distancia <= 0) {
+    status.textContent = `Óleo: ${estado.restante.toLocaleString('pt-BR')} km restantes no intervalo atual.`;
+    return;
+  }
+  if (distancia <= estado.restante) {
+    status.classList.add('garagem-trip-oil-ok');
+    status.textContent = `✅ Óleo OK para toda a viagem · ${estado.restante.toLocaleString('pt-BR')} km restantes.`;
+    return;
+  }
+  const trocasNecessarias = Math.max(1, Math.ceil((distancia - estado.restante) / intervalo));
+  status.classList.add('garagem-trip-oil-alerta');
+  status.textContent = `⚠️ Atenção: esta viagem excede o limite do óleo atual! Você precisará fazer ${trocasNecessarias} troca${trocasNecessarias === 1 ? '' : 's'} de óleo no caminho.`;
+}
+
+async function garagemCalcularRotaPlanejada(evento) {
+  const botao = evento.currentTarget;
+  const origem = garagemElemento('garagem-trip-origin').value.trim();
+  const destino = garagemElemento('garagem-trip-destination').value.trim();
+  const status = garagemElemento('garagem-trip-route-status');
+  if (!origem || !destino) {
+    mostrarToast('Informe o local de saída e o local de chegada.', 'erro');
+    return;
+  }
+  botao.disabled = true;
+  botao.setAttribute('aria-busy', 'true');
+  botao.innerHTML = '<span class="garagem-spinner" aria-hidden="true"></span> Calculando rota…';
+  status.textContent = 'Consultando endereços e calculando a rota de ida…';
+  try {
+    const rota = await calcularRotaAutomatica([origem, destino]);
+    if (!Number.isFinite(rota.distanciaKm) || rota.distanciaKm <= 0) throw new Error('A rota encontrada não possui uma distância válida.');
+    garagemElemento('garagem-trip-distance-input').value = rota.distanciaKm;
+    status.textContent = `Rota de ida calculada: ${rota.distanciaKm.toLocaleString('pt-BR')} km. Você pode ajustar a distância abaixo.`;
+    garagemAtualizarPlanejadorViagem();
+  } catch (erro) {
+    status.textContent = erro.message || 'Não foi possível calcular a rota.';
+    mostrarToast(status.textContent, 'erro');
+  } finally {
+    botao.disabled = false;
+    botao.removeAttribute('aria-busy');
+    botao.textContent = 'Calcular distância pela rota';
+  }
+}
+
+function garagemRenderizarGraficosViagens() {
+  if (typeof Chart === 'undefined') return;
+  garagemGraficoViagensComparativo?.destroy();
+  garagemGraficoViagensMensal?.destroy();
+  garagemGraficoViagensComparativo = null;
+  garagemGraficoViagensMensal = null;
+  const viagensCronologicas = [...garagemViagens]
+    .filter((viagem) => Number(viagem.distanciaKm) > 0)
+    .sort((a, b) => garagemDataMillis(a.data) - garagemDataMillis(b.data));
+  const baseCombustivel = garagemCalcularCustoMedioCombustivel();
+  const rotulos = viagensCronologicas.map((viagem) => viagem.nome || `${viagem.origem || 'Rolê'} → ${viagem.destino || ''}`);
+  const estimativas = viagensCronologicas.map((viagem) => garagemEstimarCustoViagem(viagem, baseCombustivel));
+  const canvasComparativo = garagemElemento('garagem-trip-chart-comparison');
+  const vazioComparativo = garagemElemento('garagem-trip-chart-comparison-empty');
+  canvasComparativo.hidden = viagensCronologicas.length === 0;
+  vazioComparativo.hidden = viagensCronologicas.length > 0;
+  if (viagensCronologicas.length) garagemGraficoViagensComparativo = new Chart(canvasComparativo, {
+    type: 'bar',
+    data: {
+      labels: rotulos,
+      datasets: [
+        { label: 'Distância', data: viagensCronologicas.map((viagem) => Number(viagem.distanciaKm)), yAxisID: 'yDistance', backgroundColor: 'rgba(52, 211, 153, .72)', borderColor: '#34d399', borderWidth: 1, borderRadius: 7 },
+        { label: 'Custo estimado', data: estimativas.map((item) => item?.custo ?? null), yAxisID: 'yCost', backgroundColor: 'rgba(251, 191, 36, .72)', borderColor: '#fbbf24', borderWidth: 1, borderRadius: 7 }
+      ]
+    },
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      animation: false,
+      interaction: { mode: 'nearest', intersect: true },
+      plugins: {
+        legend: { position: 'top' },
+        tooltip: {
+          callbacks: {
+            title: (items) => {
+              const viagem = viagensCronologicas[items[0]?.dataIndex];
+              return viagem ? `${viagem.nome || `${viagem.origem || 'Rolê'} → ${viagem.destino || ''}`} · ${garagemFormatarDataBR(viagem.data)}` : '';
+            },
+            label: (context) => {
+              const viagem = viagensCronologicas[context.dataIndex];
+              const estimativa = estimativas[context.dataIndex];
+              const terrenos = garagemNormalizarTerrenos(viagem.terrenos).map((tag) => GARAGEM_TERRENOS[tag]).join(', ') || 'Não informado';
+              return [
+                `Distância: ${garagemFormatarKm(viagem.distanciaKm)}`,
+                `Custo estimado: ${estimativa ? estimativa.custo.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' }) : 'Sem base de combustível'}`,
+                `Terreno: ${terrenos}`
+              ];
+            }
+          }
+        }
+      },
+      scales: {
+        x: { ticks: { autoSkip: true, maxTicksLimit: 8, maxRotation: 0 } },
+        yDistance: { beginAtZero: true, position: 'left', title: { display: true, text: 'Distância (km)' } },
+        yCost: { beginAtZero: true, position: 'right', grid: { drawOnChartArea: false }, title: { display: true, text: 'Custo (R$)' }, ticks: { callback: (valor) => `R$ ${Number(valor).toLocaleString('pt-BR')}` } }
+      }
+    }
+  });
+
+  const porMes = new Map();
+  viagensCronologicas.forEach((viagem) => {
+    const mes = String(viagem.data || '').slice(0, 7);
+    if (!/^\d{4}-\d{2}$/.test(mes)) return;
+    porMes.set(mes, (porMes.get(mes) || 0) + Number(viagem.distanciaKm));
+  });
+  const meses = [...porMes.keys()].sort();
+  const canvasMensal = garagemElemento('garagem-trip-chart-monthly');
+  const vazioMensal = garagemElemento('garagem-trip-chart-monthly-empty');
+  canvasMensal.hidden = meses.length === 0;
+  vazioMensal.hidden = meses.length > 0;
+  if (meses.length) garagemGraficoViagensMensal = new Chart(canvasMensal, {
+    type: 'bar',
+    data: {
+      labels: meses.map((mes) => new Date(`${mes}-01T12:00:00`).toLocaleDateString('pt-BR', { month: 'short', year: 'numeric' })),
+      datasets: [{ label: 'Distância em viagens', data: meses.map((mes) => porMes.get(mes)), backgroundColor: 'rgba(96, 165, 250, .72)', borderColor: '#60a5fa', borderWidth: 1, borderRadius: 7 }]
+    },
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      animation: false,
+      plugins: {
+        legend: { display: false },
+        tooltip: { callbacks: { label: (context) => `Distância: ${garagemFormatarKm(context.parsed.y)}` } }
+      },
+      scales: { y: { beginAtZero: true, title: { display: true, text: 'Distância (km)' } } }
+    }
+  });
 }
 
 function garagemRenderizarViagens() {
   const lista = garagemElemento('garagem-viagens-lista');
   garagemMaps.forEach((mapa) => mapa.remove());
   garagemMaps = [];
-  const viagens = [...garagemViagens].sort((a, b) => garagemDataMillis(b.data) - garagemDataMillis(a.data));
+  garagemAtualizarEstatisticasViagens();
+  garagemAtualizarPlanejadorViagem();
+  garagemRenderizarGraficosViagens();
+  const viagensOrdenadas = [...garagemViagens].sort((a, b) => garagemDataMillis(b.data) - garagemDataMillis(a.data));
+  const viagens = garagemFiltroTerrenoViagens === 'todos'
+    ? viagensOrdenadas
+    : viagensOrdenadas.filter((viagem) => garagemNormalizarTerrenos(viagem.terrenos).includes(garagemFiltroTerrenoViagens));
+  const baseCombustivel = garagemCalcularCustoMedioCombustivel();
   const totalPaginas = Math.max(1, Math.ceil(viagens.length / GARAGEM_POR_PAGINA));
   garagemPaginaViagens = Math.min(garagemPaginaViagens, totalPaginas);
   const pagina = viagens.slice((garagemPaginaViagens - 1) * GARAGEM_POR_PAGINA, garagemPaginaViagens * GARAGEM_POR_PAGINA);
   lista.innerHTML = pagina.length ? pagina.map((viagem, indice) => {
     const uid = `garagem-mapa-${garagemPaginaViagens}-${indice}`;
-    const ida = viagem.nome || (viagem.origem && viagem.destino ? `${viagem.origem} → ${viagem.destino}` : 'Viagem de moto');
-    return `<article class="garagem-trip-card"><div class="garagem-trip-map" id="${uid}"></div><div class="garagem-trip-details"><h3>${garagemEscapar(ida)}</h3><p>${garagemEscapar(viagem.data || 'Data não informada')} · ${garagemFormatarKm(viagem.distanciaKm)}</p><p>Duração: ${garagemFormatarDuracao(viagem.duracaoSegundos)} · Velocidade média: ${Number(viagem.velocidadeMedia || 0).toFixed(1)} km/h · Máxima: ${Number(viagem.velocidadeMaxima || 0).toFixed(1)} km/h</p>${viagem.volta?.distanciaKm ? `<p>Volta: ${garagemFormatarKm(viagem.volta.distanciaKm)}</p>` : ''}<div class="garagem-trip-card-actions"><button type="button" class="btn-secundario btn-sm" data-garagem-trip-edit="${viagem.id}">Editar</button><button type="button" class="btn-perigo btn-sm" data-garagem-trip-delete="${viagem.id}">Excluir</button></div></div></article>`;
-  }).join('') : '<p class="garagem-empty">Suas viagens salvas aparecerão aqui.</p>';
+    const titulo = viagem.nome || (viagem.origem && viagem.destino ? `${viagem.origem} → ${viagem.destino}` : 'Viagem de moto');
+    const distancia = Number(viagem.distanciaKm) || 0;
+    const estimativa = garagemEstimarCustoViagem(viagem, baseCombustivel);
+    const terrenos = garagemNormalizarTerrenos(viagem.terrenos);
+    const geometriaExiste = Boolean(garagemLerGeometria(viagem.geometria) || garagemLerGeometria(viagem.volta?.geometria));
+    const fotoUrl = garagemObterUrlImagemSegura(viagem.fotoUrl || '');
+    const velocidadeMaxima = Number(viagem.velocidadeMaxima) || 0;
+    const detalhesVelocidade = velocidadeMaxima > 0 ? ` · Máxima: ${velocidadeMaxima.toFixed(1).replace('.', ',')} km/h` : '';
+    const avaliacao = Math.max(0, Math.min(5, Math.round(Number(viagem.avaliacao || 0))));
+    const estrelas = avaliacao ? `<span class="garagem-trip-rating" aria-label="Avaliação: ${avaliacao} de 5 estrelas">${'★'.repeat(avaliacao)}${'☆'.repeat(5 - avaliacao)}</span>` : '';
+    const foto = fotoUrl ? `<img class="garagem-trip-cover" src="${garagemEscapar(fotoUrl)}" alt="Foto de capa de ${garagemEscapar(titulo)}" loading="lazy" referrerpolicy="no-referrer">` : '';
+    const mapa = geometriaExiste
+      ? `<div class="garagem-trip-map" id="${uid}" aria-label="Mapa do trajeto"></div>`
+      : `<div class="garagem-trip-map garagem-trip-map-empty">Mapa do trajeto não disponível</div>`;
+    const badges = [
+      `<span class="garagem-trip-badge garagem-trip-category">${garagemEscapar(garagemCategoriaViagem(viagem))}</span>`,
+      ...(estimativa
+        ? [
+          `<span class="garagem-trip-badge garagem-trip-fuel">Combustível: ${estimativa.custo.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })}</span>`,
+          `<span class="garagem-trip-badge garagem-trip-liters">Consumo: ${estimativa.litros.toFixed(1).replace('.', ',')} L</span>`
+        ]
+        : ['<span class="garagem-trip-badge garagem-trip-fuel">Estimativa aguardando consumo válido</span>']),
+      ...terrenos.map((tag) => `<span class="garagem-trip-badge garagem-trip-terrain">${garagemEscapar(GARAGEM_TERRENOS[tag])}</span>`)
+    ].join('');
+    const desempenho = `Duração: ${garagemFormatarDuracao(viagem.duracaoSegundos)} · Velocidade média: ${Number(viagem.velocidadeMedia || 0).toFixed(1).replace('.', ',')} km/h${detalhesVelocidade}`;
+    return `<article class="garagem-trip-card">${foto}${mapa}<div class="garagem-trip-details"><div class="garagem-trip-title-row"><h3>${garagemEscapar(titulo)}</h3>${estrelas}</div><p>${garagemFormatarDataBR(viagem.data)} · ${garagemFormatarKm(distancia)}</p><p>${garagemEscapar(desempenho)}</p>${viagem.volta?.distanciaKm ? `<p>Volta: ${garagemFormatarKm(viagem.volta.distanciaKm)}</p>` : ''}<div class="garagem-trip-badges">${badges}</div>${viagem.anotacoes ? `<p class="garagem-trip-notes">${garagemEscapar(viagem.anotacoes)}</p>` : ''}<div class="garagem-trip-card-actions"><button type="button" class="btn-secundario btn-sm" data-garagem-trip-edit="${garagemEscapar(viagem.id)}">Editar</button><button type="button" class="btn-perigo btn-sm" data-garagem-trip-delete="${garagemEscapar(viagem.id)}">Excluir</button></div></div></article>`;
+  }).join('') : `<p class="garagem-empty">${garagemFiltroTerrenoViagens === 'todos' ? 'Suas viagens salvas aparecerão aqui.' : 'Nenhuma viagem encontrada para este terreno.'}</p>`;
+  garagemAnimarCardsGaragem(garagemElemento('garagem-viagens'));
   garagemElemento('garagem-trips-page').textContent = `Página ${garagemPaginaViagens} de ${totalPaginas}`;
   garagemElemento('garagem-trips-prev').disabled = garagemPaginaViagens <= 1;
   garagemElemento('garagem-trips-next').disabled = garagemPaginaViagens >= totalPaginas;
   if (typeof L === 'undefined') return;
   pagina.forEach((viagem, indice) => {
-    const id = `garagem-mapa-${garagemPaginaViagens}-${indice}`;
-    const mapaElement = garagemElemento(id);
+    const geometriaId = `garagem-mapa-${garagemPaginaViagens}-${indice}`;
+    const mapaElement = garagemElemento(geometriaId);
     if (!mapaElement) return;
     const mapa = L.map(mapaElement, { scrollWheelZoom: false, zoomControl: false }).setView([-14.2, -51.9], 4);
     L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { attribution: '&copy; OpenStreetMap' }).addTo(mapa);
@@ -6444,6 +7638,7 @@ function renderizarGaragem() {
   garagemRenderizarDashboard();
   garagemRenderizarLogbook();
   garagemAtualizarEstatisticasViagens();
+  garagemAtualizarPlanejadorViagem();
 }
 
 function garagemAgendarRenderizacao(viagensAlteradas = false) {
@@ -6453,7 +7648,7 @@ function garagemAgendarRenderizacao(viagensAlteradas = false) {
   requestAnimationFrame(() => {
     garagemRenderAgendado = false;
     renderizarGaragem();
-    if (garagemViagensPrecisamRenderizar && !garagemElemento('garagem-viagens').classList.contains('escondido')) {
+    if (garagemViagensPrecisamRenderizar || !garagemElemento('garagem-viagens').classList.contains('escondido')) {
       garagemRenderizarViagens();
     }
     garagemViagensPrecisamRenderizar = false;
@@ -6464,20 +7659,23 @@ async function garagemSalvarConfig(alteracoes) {
   if (!usuarioAtual) throw new Error('Faça login para salvar dados da garagem.');
   const configRef = doc(db, GARAGEM_COLECOES.config, usuarioAtual.uid);
   const atualizadoEm = new Date().toISOString();
+  const alteracoesSalvas = Object.prototype.hasOwnProperty.call(alteracoes, 'odometro')
+    ? { ...alteracoes, odometroAtualizadoEm: atualizadoEm }
+    : alteracoes;
   if (Object.prototype.hasOwnProperty.call(alteracoes, 'odometro')) {
     await runTransaction(db, async (transacao) => {
       const snapshot = await transacao.get(configRef);
       transacao.set(configRef, {
         ...(snapshot.exists() ? snapshot.data() : {}),
-        ...alteracoes,
+        ...alteracoesSalvas,
         userId: usuarioAtual.uid,
         atualizadoEm
       });
     });
   } else {
-    await setDoc(configRef, { ...alteracoes, userId: usuarioAtual.uid, atualizadoEm }, { merge: true });
+    await setDoc(configRef, { ...alteracoesSalvas, userId: usuarioAtual.uid, atualizadoEm }, { merge: true });
   }
-  garagemConfig = { ...garagemConfig, ...alteracoes };
+  garagemConfig = { ...garagemConfig, ...alteracoesSalvas };
   garagemAgendarRenderizacao();
 }
 
@@ -6486,14 +7684,20 @@ async function garagemSalvarViagemSincronizada(dados, id) {
   const dadosFirestore = garagemPrepararViagemFirestore(dados);
   const viagemRef = id ? doc(db, GARAGEM_COLECOES.viagens, id) : doc(collection(db, GARAGEM_COLECOES.viagens));
   const configRef = doc(db, GARAGEM_COLECOES.config, usuarioAtual.uid);
+  let odometroAtualizado = Number(garagemConfig.odometro || 0);
+  const atualizadoEm = new Date().toISOString();
   await runTransaction(db, async (transacao) => {
     const [viagemSnap, configSnap] = await Promise.all([transacao.get(viagemRef), transacao.get(configRef)]);
     const configAtual = configSnap.exists() ? configSnap.data() : {};
     const distanciaAnterior = viagemSnap.exists() ? Number(viagemSnap.data().distanciaKm || 0) : 0;
-    const odometro = Math.max(0, Number(configAtual.odometro || 0) + Number(dados.distanciaKm || 0) - distanciaAnterior);
-    transacao.set(viagemRef, { ...dadosFirestore, userId: usuarioAtual.uid, atualizadoEm: new Date().toISOString() });
-    transacao.set(configRef, { ...configAtual, userId: usuarioAtual.uid, odometro, ciclos: configAtual.ciclos || { oleo: 0, pastilha: 0, relacao: 0 }, atualizadoEm: new Date().toISOString() });
+    odometroAtualizado = Math.max(0, Number(configAtual.odometro || 0) + Number(dados.distanciaKm || 0) - distanciaAnterior);
+    transacao.set(viagemRef, { ...dadosFirestore, userId: usuarioAtual.uid, atualizadoEm });
+    transacao.set(configRef, { ...configAtual, userId: usuarioAtual.uid, odometro: odometroAtualizado, odometroAtualizadoEm: atualizadoEm, ciclos: configAtual.ciclos || { oleo: 0, pastilha: 0, relacao: 0 }, atualizadoEm });
   });
+  garagemConfig = { ...garagemConfig, odometro: odometroAtualizado, odometroAtualizadoEm: atualizadoEm, atualizadoEm };
+  const viagemLocal = { ...dadosFirestore, id: viagemRef.id, userId: usuarioAtual.uid, atualizadoEm };
+  garagemViagens = [...garagemViagens.filter((viagem) => viagem.id !== viagemRef.id), viagemLocal];
+  garagemAgendarRenderizacao(true);
   return viagemRef.id;
 }
 
@@ -6506,8 +7710,9 @@ async function garagemExcluirViagemSincronizada(id) {
     if (!viagemSnap.exists()) return;
     const configAtual = configSnap.exists() ? configSnap.data() : {};
     const odometro = Math.max(0, Number(configAtual.odometro || 0) - Number(viagemSnap.data().distanciaKm || 0));
+    const atualizadoEm = new Date().toISOString();
     transacao.delete(viagemRef);
-    transacao.set(configRef, { ...configAtual, userId: usuarioAtual.uid, odometro, ciclos: configAtual.ciclos || { oleo: 0, pastilha: 0, relacao: 0 }, atualizadoEm: new Date().toISOString() });
+    transacao.set(configRef, { ...configAtual, userId: usuarioAtual.uid, odometro, odometroAtualizadoEm: atualizadoEm, ciclos: configAtual.ciclos || { oleo: 0, pastilha: 0, relacao: 0 }, atualizadoEm });
   });
 }
 
@@ -6517,38 +7722,183 @@ async function garagemSalvarRegistro(dados, id) {
   const configRef = doc(db, GARAGEM_COLECOES.config, usuarioAtual.uid);
   const km = Number(dados.km);
   if (!Number.isFinite(km) || km < 0) throw new Error('Informe um odômetro válido.');
+  if (dados.tipo === 'combustivel') {
+    const litros = Number(dados.litros);
+    const valor = Number(dados.valor);
+    if (!Number.isFinite(litros) || litros <= 0 || litros > GARAGEM_TANQUE_CAPACIDADE) {
+      throw new Error(`Informe uma quantidade maior que 0 e de até ${GARAGEM_TANQUE_CAPACIDADE.toLocaleString('pt-BR')} L.`);
+    }
+    if (!Number.isFinite(valor) || valor < 0) throw new Error('Informe um valor total válido para o abastecimento.');
+  }
   const agora = new Date().toISOString();
-  const payload = { ...dados, userId: usuarioAtual.uid, atualizadoEm: agora };
-  await runTransaction(db, async (transacao) => {
-    const [registroSnap, configSnap] = await Promise.all([
+  const criadoEmRegistro = garagemRegistros.find((registro) => registro.id === id)?.criadoEm || agora;
+  const registrosAnteriores = garagemRegistros.filter((registro) => registro.id !== id);
+  const combustiveisAnteriores = garagemCombustiveisCalculados(registrosAnteriores);
+  let dadosPersistidos = { ...dados };
+  let registroReservaAnterior = null;
+  let dadosReservaAnterior = null;
+
+  if (dados.tipo === 'combustivel') {
+    const combustiveisAteAbastecimento = combustiveisAnteriores
+      .filter((registro) => garagemCompararRegistrosCronologicamente(registro, {
+        ...dados,
+        id: referencia.id,
+        criadoEm: criadoEmRegistro
+      }) < 0);
+    const ultimoAnterior = [...combustiveisAteAbastecimento].reverse().find((registro) => registro.consumoValido);
+    const saldoAntes = ultimoAnterior
+      ? garagemCalcularSaldoTanque(combustiveisAteAbastecimento, km) || 0
+      : 0;
+    const litrosAbastecidos = Number(dados.litros);
+    const tanqueCheio = dados.tanqueCheio !== false;
+    const somaEstimativa = saldoAntes + litrosAbastecidos;
+    const saldoDepois = tanqueCheio
+      ? GARAGEM_TANQUE_CAPACIDADE
+      : Math.min(GARAGEM_TANQUE_CAPACIDADE, somaEstimativa);
+    dadosPersistidos = {
+      ...dados,
+      tanqueCheio,
+      saldoTanqueAntesAbastecimento: saldoAntes,
+      saldoTanqueAposAbastecimento: saldoDepois,
+      toleranciaEstimativaExcedida: !tanqueCheio && somaEstimativa > GARAGEM_TANQUE_CAPACIDADE + GARAGEM_TANQUE_TOLERANCIA
+    };
+
+    const abastecimentoTemporario = { ...dadosPersistidos, id: referencia.id, criadoEm: criadoEmRegistro };
+    const registrosTemporarios = [...registrosAnteriores, abastecimentoTemporario];
+    const combustiveisNovos = garagemCombustiveisCalculados(registrosTemporarios);
+    const abastecimentoCalculado = combustiveisNovos.find((registro) => registro.id === referencia.id);
+    const consumoRecente = garagemConsumoRecente(combustiveisNovos);
+    const autonomiaEstimativa = garagemCalcularAutonomiaEstimada(saldoDepois, consumoRecente);
+    dadosPersistidos = {
+      ...dadosPersistidos,
+      distanciaDesdeAbastecimentoAnteriorKm: Number.isFinite(abastecimentoCalculado?.kmDesdeAnterior) && abastecimentoCalculado.kmDesdeAnterior > 0
+        ? abastecimentoCalculado.kmDesdeAnterior
+        : 0,
+      consumoKmL: abastecimentoCalculado?.media || 0,
+      precoPorLitro: abastecimentoCalculado?.precoPorLitro || 0,
+      mediaRecenteKmL: consumoRecente,
+      autonomiaEstimadaKm: autonomiaEstimativa.valor,
+      autonomiaEstimativaLimitada: autonomiaEstimativa.limitada,
+      autonomiaEstimativaInconsistente: autonomiaEstimativa.inconsistente
+    };
+
+    if (ultimoAnterior && saldoAntes <= GARAGEM_TANQUE_RESERVA && !ultimoAnterior.entradaReservaEm) {
+      const saldoInicialAnterior = garagemCalcularSaldoTanque(combustiveisAteAbastecimento, Number(ultimoAnterior.km)) || 0;
+      const consumoAnterior = garagemConsumoRecente(combustiveisAteAbastecimento);
+      registroReservaAnterior = ultimoAnterior;
+      dadosReservaAnterior = {
+        entradaReservaEm: agora,
+        entradaReservaKm: Math.min(km, Number(ultimoAnterior.km) + Math.max(0, saldoInicialAnterior - GARAGEM_TANQUE_RESERVA) * consumoAnterior),
+        litrosAoEntrarNaReserva: GARAGEM_TANQUE_RESERVA
+      };
+    }
+  }
+
+  const payload = { ...dadosPersistidos, userId: usuarioAtual.uid, atualizadoEm: agora };
+  const referenciaReserva = registroReservaAnterior
+    ? doc(db, GARAGEM_COLECOES.registros, registroReservaAnterior.id)
+    : null;
+  const transacaoResultado = await runTransaction(db, async (transacao) => {
+    const leituras = [
       transacao.get(referencia),
-      transacao.get(configRef)
-    ]);
+      transacao.get(configRef),
+      referenciaReserva ? transacao.get(referenciaReserva) : Promise.resolve(null)
+    ];
+    const [registroSnap, configSnap, reservaSnap] = await Promise.all(leituras);
     const configAtual = configSnap.exists() ? configSnap.data() : {};
+    const odometroAnterior = Number(configAtual.odometro || 0);
+    const odometro = Math.max(odometroAnterior, km);
+    const atualizarDataOdometro = km >= odometroAnterior;
+    const dadosDaReserva = reservaSnap?.exists() && !reservaSnap.data().entradaReservaEm
+      ? dadosReservaAnterior
+      : null;
+    let registrosAtualizados = registrosAnteriores.filter((registro) => registro.id !== referencia.id);
+    if (dadosDaReserva) {
+      registrosAtualizados = registrosAtualizados.map((registro) =>
+        registro.id === registroReservaAnterior.id ? { ...registro, ...dadosDaReserva } : registro
+      );
+    }
+    registrosAtualizados.push({
+      ...payload,
+      id: referencia.id,
+      criadoEm: !id ? agora : registroSnap.exists() ? registroSnap.data().criadoEm || criadoEmRegistro : criadoEmRegistro
+    });
+    const estatisticasCombustivel = garagemCalcularEstatisticasCombustivel(registrosAtualizados);
     transacao.set(referencia, {
       ...payload,
       ...(!id ? { criadoEm: agora } : registroSnap.exists() ? { criadoEm: registroSnap.data().criadoEm || agora } : {})
     });
+    if (dadosDaReserva) transacao.update(referenciaReserva, dadosDaReserva);
     transacao.set(configRef, {
       ...configAtual,
       userId: usuarioAtual.uid,
-      odometro: Math.max(Number(configAtual.odometro || 0), km),
+      odometro,
+      ...(atualizarDataOdometro ? { odometroAtualizadoEm: agora } : {}),
+      estatisticasCombustivel,
       ciclos: configAtual.ciclos || { oleo: 0, pastilha: 0, relacao: 0 },
       atualizadoEm: agora
     });
+    return { odometro, atualizarDataOdometro, estatisticasCombustivel, dadosDaReserva };
   });
-  garagemConfig = { ...garagemConfig, odometro: Math.max(Number(garagemConfig.odometro || 0), km) };
+  garagemConfig = {
+    ...garagemConfig,
+    odometro: transacaoResultado.odometro,
+    ...(transacaoResultado.atualizarDataOdometro ? { odometroAtualizadoEm: agora } : {}),
+    estatisticasCombustivel: transacaoResultado.estatisticasCombustivel
+  };
+  if (transacaoResultado.dadosDaReserva) {
+    garagemRegistros = garagemRegistros.map((registro) =>
+      registro.id === registroReservaAnterior.id ? { ...registro, ...transacaoResultado.dadosDaReserva } : registro
+    );
+  }
   const indice = garagemRegistros.findIndex((registro) => registro.id === referencia.id);
-  const registroAtualizado = { ...payload, id: referencia.id };
+  const registroAtualizado = {
+    ...payload,
+    id: referencia.id,
+    criadoEm: indice < 0 ? agora : garagemRegistros[indice].criadoEm || agora
+  };
   if (indice < 0) garagemRegistros = [...garagemRegistros, { ...registroAtualizado, criadoEm: agora }];
   else garagemRegistros = garagemRegistros.map((registro, index) => index === indice ? { ...registro, ...registroAtualizado } : registro);
   garagemAgendarRenderizacao();
   mostrarToast(id ? 'Registro atualizado.' : 'Registro salvo.');
 }
 
+async function garagemExcluirRegistro(id) {
+  if (!usuarioAtual) throw new Error('Faça login para excluir registros da garagem.');
+  const referencia = doc(db, GARAGEM_COLECOES.registros, id);
+  const configRef = doc(db, GARAGEM_COLECOES.config, usuarioAtual.uid);
+  const registrosAtualizados = garagemRegistros.filter((registro) => registro.id !== id);
+  const estatisticasCombustivel = garagemCalcularEstatisticasCombustivel(registrosAtualizados);
+  await runTransaction(db, async (transacao) => {
+    const [registroSnapshot, configSnapshot] = await Promise.all([
+      transacao.get(referencia),
+      transacao.get(configRef)
+    ]);
+    if (!registroSnapshot.exists()) throw new Error('O registro já foi excluído.');
+    const configAtual = configSnapshot.exists() ? configSnapshot.data() : {};
+    transacao.delete(referencia);
+    transacao.set(configRef, {
+      ...configAtual,
+      userId: usuarioAtual.uid,
+      estatisticasCombustivel,
+      atualizadoEm: new Date().toISOString()
+    });
+  });
+  garagemRegistros = registrosAtualizados;
+  garagemConfig = { ...garagemConfig, estatisticasCombustivel };
+  garagemAgendarRenderizacao();
+}
+
 function garagemPararRastreamento() {
   if (garagemWatchId !== null && navigator.geolocation) navigator.geolocation.clearWatch(garagemWatchId);
   garagemWatchId = null;
+}
+
+function garagemAtualizarStatusGPS(mensagem) {
+  ['garagem-gps-status', 'garagem-trip-gps-detail'].forEach((id) => {
+    const elemento = garagemElemento(id);
+    if (elemento) elemento.textContent = mensagem;
+  });
 }
 
 function garagemDistanciaEntre(a, b) {
@@ -6566,7 +7916,7 @@ async function garagemPersistirViagemAtiva() {
 
 function garagemIniciarWatch() {
   if (!navigator.geolocation || garagemWatchId !== null || !garagemViagemAtiva || garagemViagemAtiva.status !== 'running') return;
-  garagemElemento('garagem-gps-status').textContent = 'Aguardando sinal GPS…';
+  garagemAtualizarStatusGPS('Aguardando sinal GPS…');
   garagemWatchId = navigator.geolocation.watchPosition(async (posicao) => {
     if (!garagemViagemAtiva || garagemViagemAtiva.status !== 'running') return;
     const ponto = { lat: posicao.coords.latitude, lon: posicao.coords.longitude, timestamp: posicao.timestamp, velocidade: Math.max(0, Number(posicao.coords.speed || 0) * 3.6) };
@@ -6581,11 +7931,11 @@ function garagemIniciarWatch() {
     if (segmento.pontos.length > 3000) segmento.pontos = segmento.pontos.filter((_, indice) => indice % 2 === 0);
     segmento.velocidadeMaxima = Math.max(segmento.velocidadeMaxima || 0, ponto.velocidade);
     garagemViagemAtiva.velocidadeMaxima = Math.max(garagemViagemAtiva.velocidadeMaxima || 0, ponto.velocidade);
-    garagemElemento('garagem-gps-status').textContent = `GPS ativo · ${segmento.pontos.length} pontos registrados`;
+    garagemAtualizarStatusGPS(`GPS ativo · ${segmento.pontos.length} pontos registrados`);
     try { await garagemPersistirViagemAtiva(); }
     catch (erro) { console.error('Falha ao salvar ponto GPS da viagem:', erro); mostrarToast('Não foi possível salvar o ponto GPS.', 'erro'); }
   }, (erro) => {
-    garagemElemento('garagem-gps-status').textContent = `GPS indisponível: ${erro.message}`;
+    garagemAtualizarStatusGPS(`GPS indisponível: ${erro.message}`);
     mostrarToast(`Falha no GPS: ${erro.message}`, 'erro');
   }, { enableHighAccuracy: true, maximumAge: 5000, timeout: 20000 });
 }
@@ -6688,6 +8038,11 @@ async function garagemFinalizarViagem() {
     data: ativa.startedAt ? ativa.startedAt.slice(0, 10) : data, distanciaKm: distancia, duracaoSegundos: Math.floor(ativa.elapsedMs / 1000),
     velocidadeMaxima: velocidade, velocidadeMedia: ativa.elapsedMs > 0 ? distancia / (ativa.elapsedMs / 3600000) : 0,
     geometria: garagemSerializarGeometria(ida.geometria), pontosGPS: ida.pontos,
+    categoria: ativa.categoria || null,
+    terrenos: garagemNormalizarTerrenos(ativa.terrenos),
+    fotoUrl: ativa.fotoUrl || null,
+    avaliacao: ativa.avaliacao || null,
+    anotacoes: ativa.anotacoes || null,
     volta: volta.distanciaKm ? (() => {
       const { pontos, ...dadosVolta } = volta;
       return { ...dadosVolta, geometria: garagemSerializarGeometria(volta.geometria), pontosGPS: pontos };
@@ -6742,14 +8097,21 @@ async function calcularRotaAutomatica(enderecos) {
 
 async function garagemSalvarRotaManual(evento) {
   evento.preventDefault();
-  const botao = evento.currentTarget.querySelector('button[type="submit"]');
+  const formulario = evento.currentTarget;
+  const botao = formulario.querySelector('button[type="submit"]');
   botao.disabled = true;
-  botao.textContent = garagemManualRotaFallback ? 'Salvando distância…' : 'Calculando rota…';
+  botao.setAttribute('aria-busy', 'true');
+  botao.innerHTML = '<span class="garagem-spinner" aria-hidden="true"></span> Calculando rota e salvando...';
   try {
     const origem = garagemElemento('garagem-manual-origem').value.trim();
     const destino = garagemElemento('garagem-manual-destino').value.trim();
     const paradas = garagemElemento('garagem-manual-paradas').value.split('\n').map((item) => item.trim()).filter(Boolean);
     const incluirVolta = garagemElemento('garagem-manual-volta').checked;
+    const terrenos = [...formulario.querySelectorAll('input[name="garagem-manual-terreno"]:checked')].map((campo) => campo.value);
+    const categoria = garagemElemento('garagem-manual-categoria').value;
+    const fotoUrl = garagemValidarUrlImagem(garagemElemento('garagem-manual-foto').value);
+    const avaliacao = Number(garagemElemento('garagem-manual-avaliacao').value) || null;
+    const anotacoes = garagemElemento('garagem-manual-anotacoes').value.trim();
     let ida;
     let volta = null;
     if (garagemManualRotaFallback) {
@@ -6782,20 +8144,28 @@ async function garagemSalvarRotaManual(evento) {
       geometria: garagemSerializarGeometria(ida.geometria),
       volta: volta ? { ...volta, geometria: garagemSerializarGeometria(volta.geometria), paradas: garagemElemento('garagem-manual-paradas-volta').value.split('\n').map((item) => item.trim()).filter(Boolean) } : null,
       incluiVolta: incluirVolta,
+      categoria: categoria || null,
+      terrenos: garagemNormalizarTerrenos(terrenos),
+      fotoUrl: fotoUrl || null,
+      avaliacao,
+      anotacoes: anotacoes || null,
       criadoEm: new Date().toISOString()
     };
     await garagemSalvarViagemSincronizada(dados);
-    evento.currentTarget.reset();
+    formulario.reset();
+    garagemElemento('garagem-manual-data').value = garagemDataHoje();
     garagemElemento('garagem-manual-volta-campos').classList.add('escondido');
     garagemElemento('garagem-manual-fallback').classList.add('escondido');
     garagemElemento('garagem-manual-distancia-total').required = false;
     garagemManualRotaFallback = false;
-    mostrarToast('Rota salva e odômetro atualizado.');
+    garagemElemento('garagem-manual-modal').close();
+    mostrarToast('Viagem registrada com sucesso!');
   } catch (erro) {
     console.error('Falha no cálculo da rota manual:', erro);
     mostrarToast(erro.message || 'Não foi possível calcular a rota.', 'erro');
   } finally {
     botao.disabled = false;
+    botao.removeAttribute('aria-busy');
     botao.textContent = garagemManualRotaFallback ? 'Salvar distância manual' : 'Calcular rota e salvar';
   }
 }
@@ -6816,7 +8186,7 @@ function garagemIniciarInscricoes(uid) {
     const monitores = Array.isArray(dados.monitores)
       ? dados.monitores
       : GARAGEM_MONITORES_PADRAO;
-    garagemConfig = { odometro: Number(dados.odometro || 0), ciclos: dados.ciclos || {}, monitores };
+    garagemConfig = { ...dados, odometro: Number(dados.odometro || 0), ciclos: dados.ciclos || {}, monitores };
     if (!Array.isArray(dados.monitores)) {
       setDoc(configRef, { monitores, userId: uid }, { merge: true }).catch((erro) => {
         console.error('Falha ao migrar monitores da garagem:', erro);
@@ -6846,7 +8216,93 @@ function garagemLimparEdicao(formulario, campos, cancelId, tituloId, tituloPadra
   garagemElemento(tituloId).textContent = tituloPadrao;
   campos.forEach((id) => { if (garagemElemento(id).type === 'date') garagemElemento(id).value = garagemDataHoje(); });
   if (formulario.id === 'garagem-combustivel-form') garagemAtualizarPreviewCombustivel();
+  if (formulario.id === 'garagem-preventiva-form') garagemAtualizarCamposPreventiva();
+  const modal = formulario.closest('dialog');
+  if (modal?.open) modal.close();
 }
+
+function garagemAtualizarCamposPreventiva() {
+  const calibragem = garagemElemento('garagem-preventiva-tipo').value === 'calibragem';
+  garagemElemento('garagem-preventiva-pneus').classList.toggle('escondido', !calibragem);
+}
+
+function garagemAbrirModal(id) {
+  const modal = garagemElemento(id);
+  if (!modal.open) modal.showModal();
+  modal.querySelector('input:not([type="hidden"]), select, textarea')?.focus({ preventScroll: true });
+}
+
+function garagemPrepararNovoFormulario(id) {
+  if (id === 'garagem-gps-modal') {
+    garagemElemento('garagem-live-form').reset();
+    garagemRenderizarChecklistPreViagem();
+    garagemAtualizarStatusGPS('Aguardando sinal GPS…');
+    return;
+  }
+  if (id === 'garagem-manual-modal') {
+    garagemElemento('garagem-manual-form').reset();
+    garagemElemento('garagem-manual-data').value = garagemDataHoje();
+    garagemElemento('garagem-manual-volta-campos').classList.add('escondido');
+    garagemElemento('garagem-manual-fallback').classList.add('escondido');
+    garagemElemento('garagem-manual-distancia-total').required = false;
+    garagemManualRotaFallback = false;
+    garagemRenderizarChecklistPreViagem();
+    return;
+  }
+  const definicoes = {
+    'garagem-abastecimento-modal': {
+      form: 'garagem-combustivel-form',
+      titulo: 'garagem-combustivel-titulo',
+      tituloPadrao: 'Registrar abastecimento',
+      cancelar: 'garagem-combustivel-cancelar'
+    },
+    'garagem-manutencao-modal': {
+      form: 'garagem-manutencao-form',
+      titulo: 'garagem-manutencao-titulo',
+      tituloPadrao: 'Registrar manutenção',
+      cancelar: 'garagem-manutencao-cancelar'
+    },
+    'garagem-monitor-modal': {
+      form: 'garagem-monitor-form',
+      titulo: 'garagem-monitor-form-titulo',
+      tituloPadrao: 'Adicionar peça para monitorar',
+      cancelar: 'garagem-monitor-cancelar'
+    },
+    'garagem-preventiva-modal': {
+      form: 'garagem-preventiva-form',
+      titulo: 'garagem-preventiva-titulo',
+      tituloPadrao: 'Manutenções simples / preventivas',
+      cancelar: 'garagem-preventiva-cancelar'
+    }
+  };
+  const definicao = definicoes[id];
+  const formulario = garagemElemento(definicao.form);
+  formulario.reset();
+  formulario.querySelectorAll('input[type="hidden"]').forEach((campo) => { campo.value = ''; });
+  garagemElemento(definicao.titulo).textContent = definicao.tituloPadrao;
+  garagemElemento(definicao.cancelar).classList.add('escondido');
+  formulario.querySelectorAll('input[type="date"]').forEach((campo) => { campo.value = garagemDataHoje(); });
+  if (formulario.id === 'garagem-combustivel-form') {
+    garagemElemento('garagem-combustivel-km').value = garagemConfig.odometro;
+    garagemAtualizarPreviewCombustivel();
+  }
+  if (formulario.id === 'garagem-manutencao-form') {
+    garagemElemento('garagem-manutencao-km').value = garagemConfig.odometro;
+  }
+  if (formulario.id === 'garagem-preventiva-form') {
+    garagemElemento('garagem-preventiva-km').value = garagemConfig.odometro;
+    garagemAtualizarCamposPreventiva();
+  }
+}
+
+garagemElemento('garagem-odo-input').addEventListener('input', (evento) => {
+  const valor = evento.currentTarget.value.trim();
+  const odometro = valor ? Number(valor) : garagemConfig.odometro;
+  if (Number.isFinite(odometro) && odometro >= 0) {
+    garagemAtualizarPainelCombustivel(odometro, garagemCombustiveisCalculados(), false);
+    garagemAtualizarPlanejadorViagem(odometro);
+  }
+});
 
 garagemElemento('garagem-odo-form').addEventListener('submit', async (evento) => {
   evento.preventDefault();
@@ -6858,17 +8314,20 @@ garagemElemento('garagem-odo-form').addEventListener('submit', async (evento) =>
 
 garagemElemento('garagem-combustivel-data').value = garagemDataHoje();
 garagemElemento('garagem-manutencao-data').value = garagemDataHoje();
+garagemElemento('garagem-preventiva-data').value = garagemDataHoje();
 garagemElemento('garagem-manual-data').value = garagemDataHoje();
 ['garagem-combustivel-km', 'garagem-combustivel-litros', 'garagem-combustivel-valor'].forEach((id) => garagemElemento(id).addEventListener('input', garagemAtualizarPreviewCombustivel));
+garagemElemento('garagem-combustivel-tanque-cheio').addEventListener('change', garagemAtualizarPreviewCombustivel);
+garagemElemento('garagem-preventiva-tipo').addEventListener('change', garagemAtualizarCamposPreventiva);
 garagemElemento('garagem-combustivel-form').addEventListener('submit', async (evento) => {
   evento.preventDefault();
   const form = evento.currentTarget;
   const id = garagemElemento('garagem-combustivel-id').value;
-  const dados = { tipo: 'combustivel', km: Number(garagemElemento('garagem-combustivel-km').value), litros: Number(garagemElemento('garagem-combustivel-litros').value), valor: Number(garagemElemento('garagem-combustivel-valor').value), data: garagemElemento('garagem-combustivel-data').value };
+  const dados = { tipo: 'combustivel', km: Number(garagemElemento('garagem-combustivel-km').value), litros: Number(garagemElemento('garagem-combustivel-litros').value), valor: Number(garagemElemento('garagem-combustivel-valor').value), data: garagemElemento('garagem-combustivel-data').value, tanqueCheio: garagemElemento('garagem-combustivel-tanque-cheio').checked };
   try {
     await garagemSalvarRegistro(dados, id);
     garagemLimparEdicao(form, ['garagem-combustivel-data'], 'garagem-combustivel-cancelar', 'garagem-combustivel-titulo', 'Registrar abastecimento');
-  } catch (erro) { console.error('Falha ao salvar abastecimento:', erro); mostrarToast('Não foi possível salvar o abastecimento.', 'erro'); }
+  } catch (erro) { console.error('Falha ao salvar abastecimento:', erro); mostrarToast(erro.message || 'Não foi possível salvar o abastecimento.', 'erro'); }
 });
 garagemElemento('garagem-manutencao-form').addEventListener('submit', async (evento) => {
   evento.preventDefault();
@@ -6881,8 +8340,53 @@ garagemElemento('garagem-manutencao-form').addEventListener('submit', async (eve
     garagemLimparEdicao(form, ['garagem-manutencao-data'], 'garagem-manutencao-cancelar', 'garagem-manutencao-titulo', 'Registrar manutenção');
   } catch (erro) { console.error('Falha ao salvar manutenção:', erro); mostrarToast('Não foi possível salvar a manutenção.', 'erro'); }
 });
+garagemElemento('garagem-preventiva-form').addEventListener('submit', async (evento) => {
+  evento.preventDefault();
+  const form = evento.currentTarget;
+  const id = garagemElemento('garagem-preventiva-id').value;
+  const categoria = garagemElemento('garagem-preventiva-tipo').value;
+  const nomes = {
+    calibragem: 'Calibragem de pneu',
+    oleo_corrente: 'Óleo de corrente',
+    aperto_corrente: 'Aperto de corrente'
+  };
+  const valorOpcional = (campoId) => {
+    const valor = garagemElemento(campoId).value.trim();
+    return valor ? Number(valor) : null;
+  };
+  const dados = {
+    tipo: 'preventiva',
+    categoria,
+    nome: nomes[categoria],
+    km: Number(garagemElemento('garagem-preventiva-km').value),
+    data: garagemElemento('garagem-preventiva-data').value,
+    pressaoDianteira: categoria === 'calibragem' ? valorOpcional('garagem-preventiva-pressao-dianteira') : null,
+    pressaoTraseira: categoria === 'calibragem' ? valorOpcional('garagem-preventiva-pressao-traseira') : null
+  };
+  try {
+    await garagemSalvarRegistro(dados, id);
+    garagemLimparEdicao(form, ['garagem-preventiva-data'], 'garagem-preventiva-cancelar', 'garagem-preventiva-titulo', 'Manutenções simples / preventivas');
+  } catch (erro) {
+    console.error('Falha ao salvar checagem preventiva:', erro);
+    mostrarToast('Não foi possível salvar a checagem preventiva.', 'erro');
+  }
+});
 garagemElemento('garagem-combustivel-cancelar').addEventListener('click', () => garagemLimparEdicao(garagemElemento('garagem-combustivel-form'), ['garagem-combustivel-data'], 'garagem-combustivel-cancelar', 'garagem-combustivel-titulo', 'Registrar abastecimento'));
 garagemElemento('garagem-manutencao-cancelar').addEventListener('click', () => garagemLimparEdicao(garagemElemento('garagem-manutencao-form'), ['garagem-manutencao-data'], 'garagem-manutencao-cancelar', 'garagem-manutencao-titulo', 'Registrar manutenção'));
+garagemElemento('garagem-preventiva-cancelar').addEventListener('click', () => garagemLimparEdicao(garagemElemento('garagem-preventiva-form'), ['garagem-preventiva-data'], 'garagem-preventiva-cancelar', 'garagem-preventiva-titulo', 'Manutenções simples / preventivas'));
+document.querySelectorAll('[data-garagem-modal-open]').forEach((botao) => botao.addEventListener('click', () => {
+  const modalId = botao.dataset.garagemModalOpen;
+  if (modalId === 'garagem-gps-modal' && garagemViagemAtiva) {
+    mostrarToast('Já existe uma viagem em andamento.', 'erro');
+    return;
+  }
+  garagemPrepararNovoFormulario(modalId);
+  garagemAbrirModal(modalId);
+}));
+document.querySelectorAll('.garagem-modal').forEach((modal) => {
+  modal.querySelectorAll('[data-garagem-modal-close]').forEach((botao) => botao.addEventListener('click', () => modal.close()));
+  modal.addEventListener('click', (evento) => { if (evento.target === modal) modal.close(); });
+});
 garagemElemento('garagem-monitores-lista').addEventListener('click', async (evento) => {
   const botao = evento.target.closest('[data-garagem-troca]');
   const editar = evento.target.closest('[data-garagem-monitor-editar]');
@@ -6890,10 +8394,11 @@ garagemElemento('garagem-monitores-lista').addEventListener('click', async (even
   if (botao) {
     const monitor = garagemConfig.monitores.find((item) => item.id === botao.dataset.garagemTroca);
     if (!monitor) return;
+    garagemPrepararNovoFormulario('garagem-manutencao-modal');
     garagemElemento('garagem-manutencao-tipo').value = monitor.nome;
     garagemElemento('garagem-manutencao-monitor-id').value = monitor.id;
     garagemElemento('garagem-manutencao-km').value = garagemConfig.odometro;
-    garagemElemento('garagem-manutencao-form').scrollIntoView({ behavior: 'smooth', block: 'center' });
+    garagemAbrirModal('garagem-manutencao-modal');
     return;
   }
   if (editar) {
@@ -6904,7 +8409,7 @@ garagemElemento('garagem-monitores-lista').addEventListener('click', async (even
     garagemElemento('garagem-monitor-intervalo').value = monitor.intervalo;
     garagemElemento('garagem-monitor-form-titulo').textContent = 'Editar monitor';
     garagemElemento('garagem-monitor-cancelar').classList.remove('escondido');
-    garagemElemento('garagem-monitor-form').scrollIntoView({ behavior: 'smooth', block: 'center' });
+    garagemAbrirModal('garagem-monitor-modal');
     return;
   }
   if (excluir && confirm('Excluir este monitor? Os registros antigos de manutenção serão mantidos.')) {
@@ -6931,6 +8436,7 @@ garagemElemento('garagem-monitor-form').addEventListener('submit', async (evento
     garagemElemento('garagem-monitor-id').value = '';
     garagemElemento('garagem-monitor-form-titulo').textContent = 'Adicionar peça para monitorar';
     garagemElemento('garagem-monitor-cancelar').classList.add('escondido');
+    garagemElemento('garagem-monitor-modal').close();
     mostrarToast('Monitor salvo.');
   } catch (erro) {
     console.error('Falha ao salvar monitor:', erro);
@@ -6942,10 +8448,27 @@ garagemElemento('garagem-monitor-cancelar').addEventListener('click', () => {
   garagemElemento('garagem-monitor-id').value = '';
   garagemElemento('garagem-monitor-form-titulo').textContent = 'Adicionar peça para monitorar';
   garagemElemento('garagem-monitor-cancelar').classList.add('escondido');
+  garagemElemento('garagem-monitor-modal').close();
 });
 garagemElemento('garagem-logbook-lista').addEventListener('click', async (evento) => {
   const editar = evento.target.closest('[data-garagem-editar]');
+  const editarPreventiva = evento.target.closest('[data-garagem-editar-preventiva]');
   const excluir = evento.target.closest('[data-garagem-excluir]');
+  if (editarPreventiva) {
+    const registro = garagemRegistros.find((item) => item.id === editarPreventiva.dataset.garagemEditarPreventiva);
+    if (!registro) return;
+    garagemElemento('garagem-preventiva-id').value = registro.id;
+    garagemElemento('garagem-preventiva-tipo').value = registro.categoria;
+    garagemElemento('garagem-preventiva-km').value = registro.km;
+    garagemElemento('garagem-preventiva-data').value = registro.data;
+    garagemElemento('garagem-preventiva-pressao-dianteira').value = registro.pressaoDianteira ?? '';
+    garagemElemento('garagem-preventiva-pressao-traseira').value = registro.pressaoTraseira ?? '';
+    garagemElemento('garagem-preventiva-titulo').textContent = 'Editar checagem preventiva';
+    garagemElemento('garagem-preventiva-cancelar').classList.remove('escondido');
+    garagemAtualizarCamposPreventiva();
+    garagemAbrirModal('garagem-preventiva-modal');
+    return;
+  }
   if (editar) {
     const registro = garagemRegistros.find((item) => item.id === editar.dataset.garagemEditar);
     if (!registro) return;
@@ -6955,10 +8478,11 @@ garagemElemento('garagem-logbook-lista').addEventListener('click', async (evento
       garagemElemento('garagem-combustivel-litros').value = registro.litros;
       garagemElemento('garagem-combustivel-valor').value = registro.valor;
       garagemElemento('garagem-combustivel-data').value = registro.data;
+      garagemElemento('garagem-combustivel-tanque-cheio').checked = registro.tanqueCheio !== false;
       garagemElemento('garagem-combustivel-titulo').textContent = 'Editar abastecimento';
       garagemElemento('garagem-combustivel-cancelar').classList.remove('escondido');
       garagemAtualizarPreviewCombustivel();
-      garagemElemento('garagem-combustivel-form').scrollIntoView({ behavior: 'smooth', block: 'center' });
+      garagemAbrirModal('garagem-abastecimento-modal');
     } else {
       garagemElemento('garagem-manutencao-id').value = registro.id;
       garagemElemento('garagem-manutencao-tipo').value = registro.nome;
@@ -6968,45 +8492,81 @@ garagemElemento('garagem-logbook-lista').addEventListener('click', async (evento
       garagemElemento('garagem-manutencao-monitor-id').value = registro.monitorId || '';
       garagemElemento('garagem-manutencao-titulo').textContent = 'Editar manutenção';
       garagemElemento('garagem-manutencao-cancelar').classList.remove('escondido');
-      garagemElemento('garagem-manutencao-form').scrollIntoView({ behavior: 'smooth', block: 'center' });
+      garagemAbrirModal('garagem-manutencao-modal');
     }
   }
   if (excluir && confirm('Excluir este registro do logbook?')) {
-    try { await deleteDoc(doc(db, GARAGEM_COLECOES.registros, excluir.dataset.garagemExcluir)); mostrarToast('Registro excluído.'); }
+    try { await garagemExcluirRegistro(excluir.dataset.garagemExcluir); mostrarToast('Registro excluído.'); }
     catch (erro) { console.error('Falha ao excluir registro da garagem:', erro); mostrarToast('Não foi possível excluir o registro.', 'erro'); }
   }
 });
 garagemElemento('garagem-logbook-prev').addEventListener('click', () => { garagemPaginaLogbook--; garagemRenderizarLogbook(); });
 garagemElemento('garagem-logbook-next').addEventListener('click', () => { garagemPaginaLogbook++; garagemRenderizarLogbook(); });
+document.querySelectorAll('[data-garagem-logbook-filter]').forEach((botao) => botao.addEventListener('click', () => {
+  garagemFiltroLogbook = botao.dataset.garagemLogbookFilter;
+  garagemOrdenacaoLogbook = 'recentes';
+  garagemPaginaLogbook = 1;
+  document.querySelectorAll('[data-garagem-logbook-filter]').forEach((filtro) => {
+    const ativo = filtro === botao;
+    filtro.classList.toggle('active', ativo);
+    filtro.setAttribute('aria-selected', String(ativo));
+  });
+  garagemRenderizarLogbook();
+}));
+garagemElemento('garagem-logbook-ordenacao').addEventListener('click', (evento) => {
+  const botao = evento.target.closest('[data-garagem-logbook-sort]');
+  if (!botao) return;
+  garagemOrdenacaoLogbook = botao.dataset.garagemLogbookSort;
+  garagemPaginaLogbook = 1;
+  garagemRenderizarLogbook();
+});
 ['garagem-filtro-mes', 'garagem-filtro-ano'].forEach((id) => garagemElemento(id).addEventListener('change', renderizarGaragem));
 garagemElemento('garagem-trips-prev').addEventListener('click', () => { garagemPaginaViagens--; garagemRenderizarViagens(); });
 garagemElemento('garagem-trips-next').addEventListener('click', () => { garagemPaginaViagens++; garagemRenderizarViagens(); });
+document.querySelectorAll('[data-garagem-terreno-filter]').forEach((botao) => botao.addEventListener('click', () => {
+  garagemFiltroTerrenoViagens = botao.dataset.garagemTerrenoFilter;
+  garagemPaginaViagens = 1;
+  document.querySelectorAll('[data-garagem-terreno-filter]').forEach((filtro) => {
+    const ativo = filtro === botao;
+    filtro.classList.toggle('active', ativo);
+    filtro.setAttribute('aria-pressed', String(ativo));
+  });
+  garagemRenderizarViagens();
+}));
+garagemElemento('garagem-trip-distance-input').addEventListener('input', () => garagemAtualizarPlanejadorViagem());
+garagemElemento('garagem-trip-roundtrip').addEventListener('change', () => garagemAtualizarPlanejadorViagem());
+garagemElemento('garagem-trip-route-calculate').addEventListener('click', garagemCalcularRotaPlanejada);
+['garagem-trip-origin', 'garagem-trip-destination'].forEach((id) => garagemElemento(id).addEventListener('input', () => {
+  garagemElemento('garagem-trip-route-status').textContent = '';
+}));
+
+function garagemAbrirEdicaoViagem(viagem) {
+  const formulario = garagemElemento('garagem-trip-edit-form');
+  formulario.reset();
+  garagemElemento('garagem-trip-edit-id').value = viagem.id;
+  garagemElemento('garagem-trip-edit-name').value = viagem.nome || `${viagem.origem || 'Rolê'} → ${viagem.destino || ''}`;
+  garagemElemento('garagem-trip-edit-date').value = /^\d{4}-\d{2}-\d{2}$/.test(String(viagem.data || '')) ? viagem.data : garagemDataHoje();
+  garagemElemento('garagem-trip-edit-distance').value = Number(viagem.distanciaKm || 0);
+  garagemElemento('garagem-trip-edit-return-wrap').classList.toggle('escondido', !viagem.volta);
+  garagemElemento('garagem-trip-edit-return').value = Number(viagem.volta?.distanciaKm || 0);
+  garagemElemento('garagem-trip-edit-category').value = ['Bate e Volta', 'Estrada', 'Serra'].includes(viagem.categoria) ? viagem.categoria : '';
+  garagemElemento('garagem-trip-edit-photo').value = garagemObterUrlImagemSegura(viagem.fotoUrl);
+  garagemElemento('garagem-trip-edit-rating').value = Number(viagem.avaliacao || '') || '';
+  garagemElemento('garagem-trip-edit-notes').value = viagem.anotacoes || '';
+  const terrenos = garagemNormalizarTerrenos(viagem.terrenos);
+  formulario.querySelectorAll('input[name="garagem-edit-terreno"]').forEach((campo) => {
+    campo.checked = terrenos.includes(campo.value);
+  });
+  garagemAbrirModal('garagem-trip-edit-modal');
+}
+
 garagemElemento('garagem-viagens-lista').addEventListener('click', async (evento) => {
   const editar = evento.target.closest('[data-garagem-trip-edit]');
   const excluir = evento.target.closest('[data-garagem-trip-delete]');
   if (editar) {
     const viagem = garagemViagens.find((item) => item.id === editar.dataset.garagemTripEdit);
     if (!viagem) return;
-    const nome = prompt('Nome da viagem:', viagem.nome || `${viagem.origem || ''} → ${viagem.destino || ''}`);
-    if (nome === null) return;
-    const distanciaInformada = prompt('Distância total da viagem em km:', String(viagem.distanciaKm || 0));
-    if (distanciaInformada === null) return;
-    const novaDistancia = Number(distanciaInformada);
-    if (!Number.isFinite(novaDistancia) || novaDistancia < 0) return mostrarToast('Informe uma distância válida.', 'erro');
-    let voltaAtualizada = viagem.volta;
-    if (viagem.volta) {
-      const voltaInformada = prompt('Distância da volta em km:', String(viagem.volta.distanciaKm || 0));
-      if (voltaInformada === null) return;
-      const distanciaVolta = Number(voltaInformada);
-      if (!Number.isFinite(distanciaVolta) || distanciaVolta < 0 || distanciaVolta > novaDistancia) return mostrarToast('Informe uma distância de volta válida.', 'erro');
-      voltaAtualizada = { ...viagem.volta, distanciaKm: distanciaVolta };
-    }
-    try {
-      const velocidadeMedia = Number(viagem.duracaoSegundos) > 0 ? novaDistancia / (Number(viagem.duracaoSegundos) / 3600) : Number(viagem.velocidadeMedia || 0);
-      await garagemSalvarViagemSincronizada({ ...viagem, nome: nome.trim() || 'Viagem de moto', distanciaKm: novaDistancia, velocidadeMedia, ...(voltaAtualizada ? { volta: voltaAtualizada } : {}) }, viagem.id);
-      mostrarToast('Viagem atualizada.');
-    }
-    catch (erro) { console.error('Falha ao editar viagem:', erro); mostrarToast('Não foi possível editar a viagem.', 'erro'); }
+    garagemAbrirEdicaoViagem(viagem);
   }
   if (excluir && confirm('Excluir esta viagem? O odômetro também será ajustado.')) {
     const viagem = garagemViagens.find((item) => item.id === excluir.dataset.garagemTripDelete);
@@ -7015,6 +8575,43 @@ garagemElemento('garagem-viagens-lista').addEventListener('click', async (evento
       await garagemExcluirViagemSincronizada(viagem.id);
       mostrarToast('Viagem excluída e odômetro ajustado.');
     } catch (erro) { console.error('Falha ao excluir viagem:', erro); mostrarToast('Não foi possível excluir a viagem.', 'erro'); }
+  }
+});
+garagemElemento('garagem-trip-edit-form').addEventListener('submit', async (evento) => {
+  evento.preventDefault();
+  const formulario = evento.currentTarget;
+  const viagem = garagemViagens.find((item) => item.id === garagemElemento('garagem-trip-edit-id').value);
+  if (!viagem) return mostrarToast('Esta viagem não está mais disponível para edição.', 'erro');
+  const distanciaKm = Number(garagemElemento('garagem-trip-edit-distance').value);
+  const distanciaVolta = viagem.volta ? Number(garagemElemento('garagem-trip-edit-return').value) : null;
+  if (!Number.isFinite(distanciaKm) || distanciaKm <= 0) return mostrarToast('Informe uma distância válida.', 'erro');
+  if (viagem.volta && (!Number.isFinite(distanciaVolta) || distanciaVolta < 0 || distanciaVolta > distanciaKm)) {
+    return mostrarToast('A distância da volta precisa ser válida e não pode superar o total.', 'erro');
+  }
+  try {
+    const volta = viagem.volta ? { ...viagem.volta, distanciaKm: distanciaVolta } : viagem.volta;
+    const terrenos = [...formulario.querySelectorAll('input[name="garagem-edit-terreno"]:checked')].map((campo) => campo.value);
+    const fotoUrl = garagemValidarUrlImagem(garagemElemento('garagem-trip-edit-photo').value);
+    const duracaoSegundos = Number(viagem.duracaoSegundos || 0);
+    const dados = {
+      ...viagem,
+      nome: garagemElemento('garagem-trip-edit-name').value.trim(),
+      data: garagemElemento('garagem-trip-edit-date').value,
+      distanciaKm,
+      velocidadeMedia: duracaoSegundos > 0 ? distanciaKm / (duracaoSegundos / 3600) : Number(viagem.velocidadeMedia || 0),
+      volta,
+      categoria: garagemElemento('garagem-trip-edit-category').value || null,
+      terrenos: garagemNormalizarTerrenos(terrenos),
+      fotoUrl: fotoUrl || null,
+      avaliacao: Number(garagemElemento('garagem-trip-edit-rating').value) || null,
+      anotacoes: garagemElemento('garagem-trip-edit-notes').value.trim() || null
+    };
+    await garagemSalvarViagemSincronizada(dados, viagem.id);
+    garagemElemento('garagem-trip-edit-modal').close();
+    mostrarToast('Viagem atualizada.');
+  } catch (erro) {
+    console.error('Falha ao editar viagem:', erro);
+    mostrarToast(erro.message || 'Não foi possível editar a viagem.', 'erro');
   }
 });
 garagemElemento('garagem-manual-volta').addEventListener('change', (evento) => {
@@ -7026,15 +8623,25 @@ garagemElemento('garagem-live-form').addEventListener('submit', async (evento) =
   evento.preventDefault();
   if (!navigator.geolocation) return mostrarToast('Este navegador não oferece geolocalização.', 'erro');
   if (!usuarioAtual || garagemViagemAtiva) return mostrarToast('Já existe uma viagem em andamento.', 'erro');
+  let fotoUrl;
+  try { fotoUrl = garagemValidarUrlImagem(garagemElemento('garagem-live-foto').value); }
+  catch (erro) { return mostrarToast(erro.message, 'erro'); }
   const instante = Date.now();
   garagemViagemAtiva = {
     userId: usuarioAtual.uid, status: 'running', nome: garagemElemento('garagem-live-origem').value.trim() || 'Viagem de moto',
+    categoria: garagemElemento('garagem-live-categoria').value || null,
+    terrenos: garagemNormalizarTerrenos([...evento.currentTarget.querySelectorAll('input[name="garagem-live-terreno"]:checked')].map((campo) => campo.value)),
+    fotoUrl: fotoUrl || null,
+    avaliacao: Number(garagemElemento('garagem-live-avaliacao').value) || null,
+    anotacoes: garagemElemento('garagem-live-anotacoes').value.trim() || null,
     startedAt: new Date(instante).toISOString(), resumedAt: instante, elapsedMs: 0, velocidadeMaxima: 0, aguardandoVolta: false,
     segmentos: [{ tipo: 'ida', iniciadoEm: instante, distanciaKm: 0, velocidadeMaxima: 0, pontos: [] }]
   };
   try {
     await garagemPersistirViagemAtiva();
     garagemRenderizarBannerAtivo();
+    garagemElemento('garagem-gps-modal').close();
+    evento.currentTarget.reset();
     mostrarToast('Rastreamento iniciado. Mantenha esta tela aberta para registrar o GPS.');
   } catch (erro) {
     garagemViagemAtiva = null;

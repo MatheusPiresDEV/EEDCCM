@@ -27,6 +27,7 @@
     <div id="toast" class="toast escondido"></div>
     <aside id="garagem-trip-banner" class="garagem-trip-banner escondido" aria-live="polite">
         <div class="garagem-trip-status"><strong>Viagem em andamento</strong><span id="garagem-trip-status">Rastreando</span></div>
+        <small id="garagem-trip-gps-detail" class="garagem-hint">Aguardando sinal GPS…</small>
         <strong id="garagem-trip-timer">00:00:00</strong>
         <div class="garagem-trip-actions">
             <button type="button" class="btn-secundario btn-sm" id="garagem-trip-pause">Pausar / Parada</button>
@@ -355,53 +356,219 @@
 
             <div id="garagem-manutencao" class="garagem-panel">
                 <div class="garagem-stats">
-                    <article class="garagem-stat"><span>Odômetro geral</span><strong id="garagem-odo-valor">— km</strong><form id="garagem-odo-form"><label class="sr-only" for="garagem-odo-input">Odômetro atual</label><input id="garagem-odo-input" type="number" min="0" step="0.1" placeholder="Atualizar km" required><button class="btn-secundario btn-sm" type="submit">Salvar</button></form></article>
+                    <article class="garagem-stat garagem-stat-odometro"><span>Odômetro geral</span><strong id="garagem-odo-valor">— km</strong><form id="garagem-odo-form"><label class="sr-only" for="garagem-odo-input">Odômetro atual</label><input id="garagem-odo-input" type="number" min="0" step="0.1" placeholder="Atualizar km" required><button class="btn-secundario btn-sm" type="submit">Salvar</button></form><small id="garagem-odo-atualizacao">Última atualização: —</small></article>
                     <article class="garagem-stat"><span>Próxima troca de óleo</span><strong id="garagem-oleo-restante">— km</strong><small id="garagem-oleo-alerta">restantes</small></article>
-                    <article class="garagem-stat"><span>Média geral</span><strong id="garagem-media-consumo">— km/L</strong></article>
+                    <article class="garagem-stat garagem-stat-consumo"><span>Km por Litro</span><strong id="garagem-media-consumo">— km/L</strong><small id="garagem-media-consumo-nota">Aguardando abastecimentos válidos</small></article>
+                    <article class="garagem-stat garagem-stat-autonomia"><span>Autonomia Atual</span><strong id="garagem-autonomia-atual">— km</strong><small id="garagem-autonomia-tendencia" aria-live="polite">Aguardando abastecimentos</small></article>
                     <article class="garagem-stat"><span>Total rodado</span><strong id="garagem-total-rodado">— km</strong><div class="garagem-stat-filters"><label class="sr-only" for="garagem-filtro-mes">Mês</label><select id="garagem-filtro-mes"><option value="">Todos os meses</option></select><label class="sr-only" for="garagem-filtro-ano">Ano</label><select id="garagem-filtro-ano"><option value="">Todos os anos</option></select></div></article>
                     <article class="garagem-stat"><span>Gastos totais</span><strong id="garagem-total-gasto">R$ 0,00</strong><small>peças + combustível</small></article>
                 </div>
+                <section class="garagem-bi-grid" aria-label="Indicadores da garagem">
+                    <article class="garagem-bi-card">
+                        <header><span class="garagem-bi-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 8v4l2.5 2.5M20 12a8 8 0 1 1-2.34-5.66M20 4v5h-5"/></svg></span><span id="garagem-bi-abastecimento-status" class="garagem-bi-badge">Poucos dados</span></header>
+                        <h3>Ritmo de Abastecimento</h3><strong id="garagem-bi-abastecimento-valor" class="garagem-bi-value">—</strong><p id="garagem-bi-abastecimento-detalhe">Aguardando abastecimentos válidos</p>
+                        <div id="garagem-bi-abastecimento-barra" class="garagem-progress garagem-bi-progress" role="progressbar" aria-label="Duração média do tanque, escala de 30 dias" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><i data-progress="0" style="width:0%"></i></div>
+                    </article>
+                    <article class="garagem-bi-card">
+                        <header><span class="garagem-bi-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M14.7 6.3a4 4 0 0 0-5.6 5.6l-5.6 5.6a2 2 0 0 0 2.8 2.8l5.6-5.6a4 4 0 0 0 5.6-5.6l-2.7 2.7-2.8-2.8 2.7-2.7Z"/></svg></span><span id="garagem-bi-manutencao-status" class="garagem-bi-badge">Poucos dados</span></header>
+                        <h3>Frequência de Manutenção</h3><strong id="garagem-bi-manutencao-valor" class="garagem-bi-value">—</strong><p id="garagem-bi-manutencao-detalhe">Registre mais cuidados para estimar a frequência</p>
+                        <div id="garagem-bi-manutencao-barra" class="garagem-progress garagem-bi-progress" role="progressbar" aria-label="Intervalo médio em quilômetros entre cuidados, escala de 10.000 km" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><i data-progress="0" style="width:0%"></i></div>
+                    </article>
+                    <article class="garagem-bi-card">
+                        <header><span class="garagem-bi-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 2v20M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/></svg></span><span id="garagem-bi-custo-status" class="garagem-bi-badge">Sem base</span></header>
+                        <h3>Custo por KM Rodado</h3><strong id="garagem-bi-custo-valor" class="garagem-bi-value">—</strong><p id="garagem-bi-custo-detalhe">Aguardando distância válida</p>
+                        <div id="garagem-bi-custo-barra" class="garagem-progress garagem-bi-progress" role="progressbar" aria-label="Custo por quilômetro, escala de um real" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><i data-progress="0" style="width:0%"></i></div>
+                    </article>
+                    <article class="garagem-bi-card">
+                        <header><span class="garagem-bi-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="m12 3 2.7 5.5 6.1.9-4.4 4.3 1 6.1-5.4-2.9-5.4 2.9 1-6.1-4.4-4.3 6.1-.9L12 3Z"/></svg></span><span id="garagem-bi-recorde-status" class="garagem-bi-badge">Sem dados</span></header>
+                        <h3>Recorde de Economia</h3><strong id="garagem-bi-recorde-valor" class="garagem-bi-value">—</strong><p id="garagem-bi-recorde-detalhe">Nenhum tanque válido registrado</p>
+                        <div id="garagem-bi-recorde-barra" class="garagem-progress garagem-bi-progress" role="progressbar" aria-label="Melhor consumo válido, escala de 35 quilômetros por litro" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><i data-progress="0" style="width:0%"></i></div>
+                    </article>
+                    <article class="garagem-bi-card">
+                        <header><span class="garagem-bi-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M3 3v18h18M7 14l4-4 3 3 6-7M16 6h4v4"/></svg></span><span id="garagem-bi-previsao-status" class="garagem-bi-badge">Sem base</span></header>
+                        <h3>Previsão de Gasto Mensal</h3><strong id="garagem-bi-previsao-valor" class="garagem-bi-value">—</strong><p id="garagem-bi-previsao-detalhe">Aguardando abastecimentos válidos</p>
+                        <div id="garagem-bi-previsao-barra" class="garagem-progress garagem-bi-progress" role="progressbar" aria-label="Gasto mensal estimado, escala de mil reais" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><i data-progress="0" style="width:0%"></i></div>
+                    </article>
+                </section>
+                <article class="garagem-tanque-card" aria-labelledby="garagem-tanque-titulo">
+                    <div class="garagem-tanque-copy">
+                        <span class="garagem-tanque-kicker">Painel digital simulado</span>
+                        <h3 id="garagem-tanque-titulo">Nível do tanque · Lander 250</h3>
+                        <strong id="garagem-tanque-litros">— L / 13,6 L</strong>
+                        <div id="garagem-tanque-barras" class="garagem-tanque-barras" role="progressbar" aria-label="Nível útil do tanque, representado em cinco barras" aria-valuemin="0" aria-valuemax="13.6" aria-valuenow="0">
+                            <span class="garagem-tanque-barra"><i></i></span><span class="garagem-tanque-barra"><i></i></span><span class="garagem-tanque-barra"><i></i></span><span class="garagem-tanque-barra"><i></i></span><span class="garagem-tanque-barra"><i></i></span>
+                        </div>
+                        <p id="garagem-tanque-autonomia">Autonomia estimada: — km</p>
+                    </div>
+                    <div id="garagem-tanque-alerta" class="garagem-tanque-alerta" aria-live="polite"></div>
+                    <p id="garagem-tanque-para-reserva" class="garagem-tanque-para-reserva">Faltam — km (— L) para entrar na reserva.</p>
+                </article>
+                <div class="garagem-quick-actions" aria-label="Ações rápidas da garagem">
+                    <button type="button" class="btn-primario garagem-action-btn" data-garagem-modal-open="garagem-abastecimento-modal">+ Novo Abastecimento</button>
+                    <button type="button" class="btn-primario garagem-action-btn" data-garagem-modal-open="garagem-manutencao-modal">+ Nova Manutenção</button>
+                    <button type="button" class="btn-primario garagem-action-btn" data-garagem-modal-open="garagem-preventiva-modal">Manutenções Simples / Preventivas</button>
+                    <button type="button" class="btn-primario garagem-action-btn" data-garagem-modal-open="garagem-monitor-modal">+ Monitor de Peça</button>
+                </div>
+                <article class="card-formulario garagem-preventivas-resumo">
+                    <h3>Checagens preventivas</h3>
+                    <div id="garagem-preventivas-resumo" class="garagem-preventivas-grid"></div>
+                </article>
                 <div class="card-formulario garagem-monitores">
-                    <h3>Monitores de desgaste</h3>
+                    <div class="garagem-card-title-row"><h3>Monitores de desgaste</h3></div>
                     <div id="garagem-monitores-lista" class="garagem-monitor-grid"></div>
-                    <form id="garagem-monitor-form" class="garagem-monitor-form">
-                        <h4 id="garagem-monitor-form-titulo">Adicionar peça para monitorar</h4>
-                        <input type="hidden" id="garagem-monitor-id">
-                        <div class="grupo-campo"><label for="garagem-monitor-nome">Peça / componente</label><input id="garagem-monitor-nome" type="text" placeholder="Ex.: Pneus" required></div>
-                        <div class="grupo-campo"><label for="garagem-monitor-intervalo">Intervalo recomendado (km)</label><input id="garagem-monitor-intervalo" type="number" min="1" step="1" placeholder="Ex.: 10000" required></div>
-                        <div class="form-acoes"><button type="submit" class="btn-sucesso">Salvar monitor</button><button type="button" class="btn-secundario escondido" id="garagem-monitor-cancelar">Cancelar edição</button></div>
-                    </form>
                 </div>
-                <div class="garagem-forms">
-                    <form id="garagem-combustivel-form" class="card-formulario">
-                        <h3 id="garagem-combustivel-titulo">Registrar abastecimento</h3><input type="hidden" id="garagem-combustivel-id">
-                        <div class="grupo-campo"><label for="garagem-combustivel-km">KM atual</label><input id="garagem-combustivel-km" type="number" min="0" step="0.1" required></div>
-                        <div class="grid-form-2col"><div class="grupo-campo"><label for="garagem-combustivel-litros">Litros</label><input id="garagem-combustivel-litros" type="number" min="0.01" step="0.01" required></div><div class="grupo-campo"><label for="garagem-combustivel-valor">Valor pago (R$)</label><input id="garagem-combustivel-valor" type="number" min="0" step="0.01" required></div></div>
-                        <div class="grupo-campo"><label for="garagem-combustivel-data">Data</label><input id="garagem-combustivel-data" type="date" required></div>
-                        <p id="garagem-combustivel-calculo" class="garagem-hint" aria-live="polite">A média será calculada a partir do próximo abastecimento.</p>
-                        <div class="form-acoes"><button type="submit" class="btn-sucesso">Salvar abastecimento</button><button type="button" class="btn-secundario escondido" id="garagem-combustivel-cancelar">Cancelar edição</button></div>
-                    </form>
-                    <form id="garagem-manutencao-form" class="card-formulario">
-                        <h3 id="garagem-manutencao-titulo">Registrar manutenção</h3><input type="hidden" id="garagem-manutencao-id"><input type="hidden" id="garagem-manutencao-monitor-id">
-                        <div class="grupo-campo"><label for="garagem-manutencao-tipo">Peça / serviço</label><input id="garagem-manutencao-tipo" list="garagem-monitor-opcoes" placeholder="Ex.: Pastilha de freio" required><datalist id="garagem-monitor-opcoes"></datalist></div>
-                        <div class="grid-form-2col"><div class="grupo-campo"><label for="garagem-manutencao-km">Odômetro (km)</label><input id="garagem-manutencao-km" type="number" min="0" step="0.1" required></div><div class="grupo-campo"><label for="garagem-manutencao-valor">Valor (R$)</label><input id="garagem-manutencao-valor" type="number" min="0" step="0.01" required></div></div>
-                        <div class="grupo-campo"><label for="garagem-manutencao-data">Data</label><input id="garagem-manutencao-data" type="date" required></div>
-                        <div class="form-acoes"><button type="submit" class="btn-sucesso">Salvar manutenção</button><button type="button" class="btn-secundario escondido" id="garagem-manutencao-cancelar">Cancelar edição</button></div>
-                    </form>
+                <div class="card-formulario garagem-logbook">
+                    <div class="garagem-logbook-head"><div><h3>Logbook</h3><span>Abastecimentos e manutenções</span></div><div class="garagem-logbook-filtros" role="tablist" aria-label="Filtrar registros do logbook"><button type="button" class="garagem-logbook-filtro active" role="tab" aria-selected="true" data-garagem-logbook-filter="todos">Tudo</button><button type="button" class="garagem-logbook-filtro" role="tab" aria-selected="false" data-garagem-logbook-filter="combustivel">Abastecimentos</button><button type="button" class="garagem-logbook-filtro" role="tab" aria-selected="false" data-garagem-logbook-filter="manutencao">Manutenções</button></div></div>
+                    <div id="garagem-logbook-ordenacao" class="garagem-logbook-ordenacao escondido" aria-label="Ordenar registros"></div>
+                    <div id="garagem-logbook-lista"></div>
+                    <div class="garagem-pagination"><button id="garagem-logbook-prev" type="button" class="btn-secundario btn-sm">Anterior</button><span id="garagem-logbook-page">Página 1 de 1</span><button id="garagem-logbook-next" type="button" class="btn-secundario btn-sm">Próxima</button></div>
                 </div>
-                <div class="card-formulario garagem-logbook"><div class="garagem-logbook-head"><h3>Logbook</h3><span>Abastecimentos e manutenções</span></div><div id="garagem-logbook-lista"></div><div class="garagem-pagination"><button id="garagem-logbook-prev" type="button" class="btn-secundario btn-sm">Anterior</button><span id="garagem-logbook-page">Página 1 de 1</span><button id="garagem-logbook-next" type="button" class="btn-secundario btn-sm">Próxima</button></div></div>
             </div>
 
             <div id="garagem-viagens" class="garagem-panel escondido">
                 <div class="garagem-stats garagem-trip-stats">
-                    <article class="garagem-stat"><span>Total de viagens</span><strong id="garagem-trip-count">0</strong></article><article class="garagem-stat"><span>KM em viagens</span><strong id="garagem-trip-distance">0 km</strong></article><article class="garagem-stat"><span>Velocidade máxima</span><strong id="garagem-trip-speed">0 km/h</strong></article><article class="garagem-stat"><span>Tempo na estrada</span><strong id="garagem-trip-duration">0d 00:00:00</strong></article>
+                    <article class="garagem-stat"><span>Total de viagens</span><strong id="garagem-trip-count">0</strong></article>
+                    <article class="garagem-stat"><span>KM em viagens</span><strong id="garagem-trip-distance">0 km</strong></article>
+                    <article class="garagem-stat"><span id="garagem-trip-record-label">Maior Rolê</span><strong id="garagem-trip-speed">—</strong></article>
+                    <article class="garagem-stat"><span>Tempo na estrada</span><strong id="garagem-trip-duration">0d 00:00:00</strong></article>
+                    <article class="garagem-stat"><span>Gasto estimado em viagens</span><strong id="garagem-trip-cost">—</strong><small>Estimativa com o consumo recente e preço médio</small></article>
+                    <article class="garagem-stat"><span>Litros consumidos na estrada</span><strong id="garagem-trip-liters">— L</strong></article>
                 </div>
-                <div class="garagem-forms">
-                    <form id="garagem-live-form" class="card-formulario"><h3>Rastreamento ao vivo</h3><p class="secao-subtitulo">Use o GPS do aparelho. Mantenha a permissão de localização ativa durante o trajeto.</p><div class="grupo-campo"><label for="garagem-live-origem">Identificação / origem</label><input id="garagem-live-origem" type="text" placeholder="Ex.: Rolê de sábado"></div><button type="submit" class="btn-primario">Iniciar viagem com GPS</button><p id="garagem-gps-status" class="garagem-hint" aria-live="polite"></p></form>
-                    <form id="garagem-manual-form" class="card-formulario"><h3>Cadastro manual por endereço</h3><div class="grupo-campo"><label for="garagem-manual-origem">Origem</label><input id="garagem-manual-origem" required><small class="garagem-hint">Dica: Digite no formato 'Nome da Rua, Cidade, Estado' (Ex: Rua Pasteur, Colombo, PR).</small></div><div class="grupo-campo"><label for="garagem-manual-paradas">Paradas (uma por linha, opcional)</label><textarea id="garagem-manual-paradas" rows="2"></textarea></div><div class="grupo-campo"><label for="garagem-manual-destino">Destino</label><input id="garagem-manual-destino" required><small class="garagem-hint">Dica: Digite no formato 'Nome da Rua, Cidade, Estado' (Ex: Rua Pasteur, Colombo, PR).</small></div><label class="garagem-checkbox"><input type="checkbox" id="garagem-manual-volta"> Incluir volta</label><div id="garagem-manual-volta-campos" class="escondido"><label class="garagem-checkbox"><input type="checkbox" id="garagem-manual-volta-diferente"> Houve parada diferente na volta?</label><div class="grupo-campo"><label for="garagem-manual-paradas-volta">Paradas da volta (uma por linha)</label><textarea id="garagem-manual-paradas-volta" rows="2"></textarea></div></div><div class="grupo-campo"><label for="garagem-manual-data">Data</label><input id="garagem-manual-data" type="date" required></div><div id="garagem-manual-fallback" class="garagem-route-fallback escondido" role="alert"><strong>Não encontramos a rota automática. Digite a distância total em KM manualmente para salvar.</strong><div class="grupo-campo"><label for="garagem-manual-distancia-total">Distância total da viagem (km)</label><input id="garagem-manual-distancia-total" type="number" min="0.1" step="0.1"></div></div><button type="submit" class="btn-sucesso" id="garagem-manual-submit">Calcular rota e salvar</button></form>
+                <div class="garagem-quick-actions garagem-trip-actions-quick" aria-label="Ações rápidas de viagens">
+                    <button type="button" class="btn-sucesso garagem-action-btn garagem-gps-action" data-garagem-modal-open="garagem-gps-modal">📍 Iniciar Viagem com GPS</button>
+                    <button type="button" class="btn-primario garagem-action-btn" data-garagem-modal-open="garagem-manual-modal">🗺️ Registrar Viagem Manual</button>
                 </div>
-                <div id="garagem-viagens-lista" class="garagem-saved-trips"></div><div class="garagem-pagination"><button id="garagem-trips-prev" type="button" class="btn-secundario btn-sm">Anterior</button><span id="garagem-trips-page">Página 1 de 1</span><button id="garagem-trips-next" type="button" class="btn-secundario btn-sm">Próxima</button></div>
+                <section class="garagem-trip-planner" aria-labelledby="garagem-trip-planner-title">
+                    <div class="garagem-trip-section-heading"><div><span class="garagem-tanque-kicker">Planejamento pré-rolê</span><h3 id="garagem-trip-planner-title">⛽ Planejar Tanque da Viagem</h3></div><p>Estimativa com o combustível atual e o consumo recente da moto.</p></div>
+                    <div class="garagem-trip-planner-layout">
+                        <div class="garagem-trip-route-inputs">
+                            <div class="garagem-trip-route-pair">
+                                <div class="grupo-campo"><label for="garagem-trip-origin">Local de Saída</label><input id="garagem-trip-origin" type="text" placeholder="Rua, cidade, estado"></div>
+                                <div class="grupo-campo"><label for="garagem-trip-destination">Local de Chegada</label><input id="garagem-trip-destination" type="text" placeholder="Rua, cidade, estado"></div>
+                            </div>
+                            <label class="garagem-checkbox"><input type="checkbox" id="garagem-trip-roundtrip"> Incluir volta (Ida e Volta)</label>
+                            <button type="button" class="btn-secundario garagem-trip-route-button" id="garagem-trip-route-calculate">Calcular distância pela rota</button>
+                            <p id="garagem-trip-route-status" class="garagem-hint" aria-live="polite"></p>
+                            <div class="grupo-campo garagem-trip-distance-field"><label for="garagem-trip-distance-input">Distância de ida (km) · editável</label><input id="garagem-trip-distance-input" type="number" min="0" step="0.1" placeholder="Informe pela rota ou manualmente"><small>A volta é somada automaticamente quando selecionada.</small></div>
+                        </div>
+                        <div class="garagem-trip-plan-output">
+                            <div id="garagem-trip-plan-result" class="garagem-trip-plan-result" aria-live="polite">Informe a rota ou a distância para calcular combustível e custo.</div>
+                            <div id="garagem-trip-oil-status" class="garagem-trip-oil-status" aria-live="polite">A verificação do óleo será exibida quando informar a distância.</div>
+                        </div>
+                    </div>
+                </section>
+                <section class="garagem-trip-charts" aria-labelledby="garagem-trip-charts-title">
+                    <div class="garagem-trip-section-heading"><div><span class="garagem-tanque-kicker">Seu diário em números</span><h3 id="garagem-trip-charts-title">Estatísticas de Viagens</h3></div></div>
+                    <article class="garagem-trip-chart-card"><h4>Distância e custo estimado por rolê</h4><div class="garagem-trip-chart-wrap"><canvas id="garagem-trip-chart-comparison" aria-label="Gráfico comparando distância e custo estimado por viagem" role="img"></canvas><p id="garagem-trip-chart-comparison-empty" class="garagem-trip-chart-empty">Registre uma viagem para comparar distância e custo.</p></div></article>
+                    <article class="garagem-trip-chart-card"><h4>Quilômetros em viagens por mês</h4><div class="garagem-trip-chart-wrap"><canvas id="garagem-trip-chart-monthly" aria-label="Gráfico da distância percorrida em viagens por mês" role="img"></canvas><p id="garagem-trip-chart-monthly-empty" class="garagem-trip-chart-empty">As distâncias por mês aparecerão após os primeiros rolês.</p></div></article>
+                </section>
+                <section class="garagem-trip-logbook" aria-labelledby="garagem-trip-logbook-title">
+                    <div class="garagem-trip-section-heading"><div><span class="garagem-tanque-kicker">Memórias da estrada</span><h3 id="garagem-trip-logbook-title">Seus rolês</h3></div></div>
+                    <div class="garagem-terrain-filters" role="group" aria-label="Filtrar viagens por terreno">
+                        <button type="button" class="garagem-terrain-filter active" data-garagem-terreno-filter="todos" aria-pressed="true">Todos os terrenos</button>
+                        <button type="button" class="garagem-terrain-filter" data-garagem-terreno-filter="asfalto" aria-pressed="false">Asfalto</button>
+                        <button type="button" class="garagem-terrain-filter" data-garagem-terreno-filter="terra" aria-pressed="false">Estrada de Terra</button>
+                        <button type="button" class="garagem-terrain-filter" data-garagem-terreno-filter="serra" aria-pressed="false">Serra / Curvas</button>
+                        <button type="button" class="garagem-terrain-filter" data-garagem-terreno-filter="chuva" aria-pressed="false">Chuva</button>
+                    </div>
+                    <div id="garagem-viagens-lista" class="garagem-saved-trips"></div><div class="garagem-pagination"><button id="garagem-trips-prev" type="button" class="btn-secundario btn-sm">Anterior</button><span id="garagem-trips-page">Página 1 de 1</span><button id="garagem-trips-next" type="button" class="btn-secundario btn-sm">Próxima</button></div>
+                </section>
             </div>
+
+            <dialog id="garagem-gps-modal" class="garagem-modal garagem-trip-modal" aria-labelledby="garagem-gps-title">
+                <div class="garagem-modal-head"><span>Rastreamento GPS</span><button type="button" class="garagem-modal-close" data-garagem-modal-close aria-label="Fechar modal">×</button></div>
+                <form id="garagem-live-form" class="card-formulario">
+                    <h3 id="garagem-gps-title">Iniciar viagem com GPS</h3>
+                    <p class="garagem-hint">Mantenha a permissão de localização ativa e esta tela aberta durante o trajeto.</p>
+                    <div class="grupo-campo"><label for="garagem-live-origem">Nome do rolê</label><input id="garagem-live-origem" type="text" placeholder="Ex.: Rolê de sábado"></div>
+                    <div id="garagem-gps-checklist" class="garagem-trip-checklist"></div>
+                    <div class="grupo-campo"><label for="garagem-live-categoria">Categoria do rolê</label><select id="garagem-live-categoria"><option value="">Automática</option><option value="Bate e Volta">Bate e Volta</option><option value="Estrada">Estrada</option><option value="Serra">Serra</option></select></div>
+                    <fieldset class="garagem-trip-tags"><legend>Terreno e condições</legend><label><input type="checkbox" name="garagem-live-terreno" value="asfalto"> Asfalto</label><label><input type="checkbox" name="garagem-live-terreno" value="terra"> Estrada de Terra</label><label><input type="checkbox" name="garagem-live-terreno" value="serra"> Serra / Curvas</label><label><input type="checkbox" name="garagem-live-terreno" value="chuva"> Chuva</label></fieldset>
+                    <div class="grupo-campo"><label for="garagem-live-foto">Link da foto de capa (opcional)</label><input id="garagem-live-foto" type="url" placeholder="https://..."></div>
+                    <div class="grupo-campo"><label for="garagem-live-avaliacao">Avaliação</label><select id="garagem-live-avaliacao"><option value="">Sem avaliação</option><option value="1">1 estrela</option><option value="2">2 estrelas</option><option value="3">3 estrelas</option><option value="4">4 estrelas</option><option value="5">5 estrelas</option></select></div>
+                    <div class="grupo-campo"><label for="garagem-live-anotacoes">Anotações do trajeto (opcional)</label><textarea id="garagem-live-anotacoes" rows="2" maxlength="500" placeholder="Pista, pedágios, paradas..."></textarea></div>
+                    <button type="submit" class="btn-sucesso">Iniciar rastreamento</button><p id="garagem-gps-status" class="garagem-hint" aria-live="polite"></p>
+                </form>
+            </dialog>
+            <dialog id="garagem-manual-modal" class="garagem-modal garagem-trip-modal" aria-labelledby="garagem-manual-title">
+                <div class="garagem-modal-head"><span>Registro manual</span><button type="button" class="garagem-modal-close" data-garagem-modal-close aria-label="Fechar modal">×</button></div>
+                <form id="garagem-manual-form" class="card-formulario">
+                    <h3 id="garagem-manual-title">Registrar viagem manual</h3>
+                    <div class="grupo-campo"><label for="garagem-manual-origem">Origem</label><input id="garagem-manual-origem" required><small class="garagem-hint">Ex.: Rua Pasteur, Colombo, PR.</small></div>
+                    <div class="grupo-campo"><label for="garagem-manual-paradas">Paradas (uma por linha, opcional)</label><textarea id="garagem-manual-paradas" rows="2"></textarea></div>
+                    <div class="grupo-campo"><label for="garagem-manual-destino">Destino</label><input id="garagem-manual-destino" required><small class="garagem-hint">Ex.: Rua Pasteur, Colombo, PR.</small></div>
+                    <label class="garagem-checkbox"><input type="checkbox" id="garagem-manual-volta"> Incluir volta</label>
+                    <div id="garagem-manual-volta-campos" class="escondido"><label class="garagem-checkbox"><input type="checkbox" id="garagem-manual-volta-diferente"> Houve parada diferente na volta?</label><div class="grupo-campo"><label for="garagem-manual-paradas-volta">Paradas da volta (uma por linha)</label><textarea id="garagem-manual-paradas-volta" rows="2"></textarea></div></div>
+                    <div class="grupo-campo"><label for="garagem-manual-data">Data</label><input id="garagem-manual-data" type="date" required></div>
+                    <div id="garagem-manual-fallback" class="garagem-route-fallback escondido" role="alert"><strong>Não encontramos a rota automática. Informe a distância total em KM para salvar.</strong><div class="grupo-campo"><label for="garagem-manual-distancia-total">Distância total da viagem (km)</label><input id="garagem-manual-distancia-total" type="number" min="0.1" step="0.1"></div></div>
+                    <div id="garagem-manual-checklist" class="garagem-trip-checklist"></div>
+                    <div class="grupo-campo"><label for="garagem-manual-categoria">Categoria do rolê</label><select id="garagem-manual-categoria"><option value="">Automática</option><option value="Bate e Volta">Bate e Volta</option><option value="Estrada">Estrada</option><option value="Serra">Serra</option></select></div>
+                    <fieldset class="garagem-trip-tags"><legend>Terreno e condições</legend><label><input type="checkbox" name="garagem-manual-terreno" value="asfalto"> Asfalto</label><label><input type="checkbox" name="garagem-manual-terreno" value="terra"> Estrada de Terra</label><label><input type="checkbox" name="garagem-manual-terreno" value="serra"> Serra / Curvas</label><label><input type="checkbox" name="garagem-manual-terreno" value="chuva"> Chuva</label></fieldset>
+                    <div class="grupo-campo"><label for="garagem-manual-foto">Link da foto de capa (opcional)</label><input id="garagem-manual-foto" type="url" placeholder="https://..."></div>
+                    <div class="grupo-campo"><label for="garagem-manual-avaliacao">Avaliação</label><select id="garagem-manual-avaliacao"><option value="">Sem avaliação</option><option value="1">1 estrela</option><option value="2">2 estrelas</option><option value="3">3 estrelas</option><option value="4">4 estrelas</option><option value="5">5 estrelas</option></select></div>
+                    <div class="grupo-campo"><label for="garagem-manual-anotacoes">Anotações do trajeto (opcional)</label><textarea id="garagem-manual-anotacoes" rows="2" maxlength="500" placeholder="Condições da pista, pedágios, paradas..."></textarea></div>
+                    <button type="submit" class="btn-sucesso" id="garagem-manual-submit">Calcular rota e salvar</button>
+                </form>
+            </dialog>
+            <dialog id="garagem-trip-edit-modal" class="garagem-modal garagem-trip-modal" aria-labelledby="garagem-trip-edit-title">
+                <div class="garagem-modal-head"><span>Memórias do rolê</span><button type="button" class="garagem-modal-close" data-garagem-modal-close aria-label="Fechar modal">×</button></div>
+                <form id="garagem-trip-edit-form" class="card-formulario">
+                    <h3 id="garagem-trip-edit-title">Editar viagem</h3><input type="hidden" id="garagem-trip-edit-id">
+                    <div class="grupo-campo"><label for="garagem-trip-edit-name">Nome do rolê</label><input id="garagem-trip-edit-name" required></div>
+                    <div class="grid-form-2col"><div class="grupo-campo"><label for="garagem-trip-edit-date">Data</label><input id="garagem-trip-edit-date" type="date" required></div><div class="grupo-campo"><label for="garagem-trip-edit-distance">Distância total (km)</label><input id="garagem-trip-edit-distance" type="number" min="0.1" step="0.1" required></div></div>
+                    <div id="garagem-trip-edit-return-wrap" class="grupo-campo escondido"><label for="garagem-trip-edit-return">Distância da volta (km)</label><input id="garagem-trip-edit-return" type="number" min="0" step="0.1"></div>
+                    <div class="grupo-campo"><label for="garagem-trip-edit-category">Categoria do rolê</label><select id="garagem-trip-edit-category"><option value="">Automática</option><option value="Bate e Volta">Bate e Volta</option><option value="Estrada">Estrada</option><option value="Serra">Serra</option></select></div>
+                    <fieldset class="garagem-trip-tags"><legend>Terreno e condições</legend><label><input type="checkbox" name="garagem-edit-terreno" value="asfalto"> Asfalto</label><label><input type="checkbox" name="garagem-edit-terreno" value="terra"> Estrada de Terra</label><label><input type="checkbox" name="garagem-edit-terreno" value="serra"> Serra / Curvas</label><label><input type="checkbox" name="garagem-edit-terreno" value="chuva"> Chuva</label></fieldset>
+                    <div class="grupo-campo"><label for="garagem-trip-edit-photo">Link da foto de capa</label><input id="garagem-trip-edit-photo" type="url" placeholder="https://..."></div>
+                    <div class="grupo-campo"><label for="garagem-trip-edit-rating">Avaliação</label><select id="garagem-trip-edit-rating"><option value="">Sem avaliação</option><option value="1">1 estrela</option><option value="2">2 estrelas</option><option value="3">3 estrelas</option><option value="4">4 estrelas</option><option value="5">5 estrelas</option></select></div>
+                    <div class="grupo-campo"><label for="garagem-trip-edit-notes">Anotações do trajeto</label><textarea id="garagem-trip-edit-notes" rows="3" maxlength="500"></textarea></div>
+                    <div class="form-acoes"><button type="submit" class="btn-sucesso">Salvar alterações</button><button type="button" class="btn-secundario" data-garagem-modal-close>Cancelar</button></div>
+                </form>
+            </dialog>
+            <dialog id="garagem-abastecimento-modal" class="garagem-modal" aria-labelledby="garagem-combustivel-titulo">
+                <div class="garagem-modal-head"><span>Combustível</span><button type="button" class="garagem-modal-close" data-garagem-modal-close aria-label="Fechar modal">×</button></div>
+                <form id="garagem-combustivel-form" class="card-formulario">
+                    <h3 id="garagem-combustivel-titulo">Registrar abastecimento</h3><input type="hidden" id="garagem-combustivel-id">
+                    <div class="grupo-campo"><label for="garagem-combustivel-km">KM atual</label><input id="garagem-combustivel-km" type="number" min="0" step="0.1" required></div>
+                    <div class="grid-form-2col"><div class="grupo-campo"><label for="garagem-combustivel-litros">Litros</label><input id="garagem-combustivel-litros" type="number" min="0.01" max="13.6" step="0.01" required></div><div class="grupo-campo"><label for="garagem-combustivel-valor">Valor pago (R$)</label><input id="garagem-combustivel-valor" type="number" min="0" step="0.01" required></div></div>
+                    <div class="grupo-campo"><label for="garagem-combustivel-data">Data</label><input id="garagem-combustivel-data" type="date" required></div>
+                    <label class="garagem-checkbox"><input type="checkbox" id="garagem-combustivel-tanque-cheio" checked> Encheu o tanque até a redinha?</label>
+                    <p id="garagem-combustivel-calculo" class="garagem-hint" aria-live="polite">A média será calculada a partir do próximo abastecimento.</p>
+                    <div class="form-acoes"><button type="submit" class="btn-sucesso">Salvar abastecimento</button><button type="button" class="btn-secundario escondido" id="garagem-combustivel-cancelar">Cancelar edição</button></div>
+                </form>
+            </dialog>
+            <dialog id="garagem-manutencao-modal" class="garagem-modal" aria-labelledby="garagem-manutencao-titulo">
+                <div class="garagem-modal-head"><span>Manutenção</span><button type="button" class="garagem-modal-close" data-garagem-modal-close aria-label="Fechar modal">×</button></div>
+                <form id="garagem-manutencao-form" class="card-formulario">
+                    <h3 id="garagem-manutencao-titulo">Registrar manutenção</h3><input type="hidden" id="garagem-manutencao-id"><input type="hidden" id="garagem-manutencao-monitor-id">
+                    <div class="grupo-campo"><label for="garagem-manutencao-tipo">Peça / serviço</label><input id="garagem-manutencao-tipo" list="garagem-monitor-opcoes" placeholder="Ex.: Pastilha de freio" required><datalist id="garagem-monitor-opcoes"></datalist></div>
+                    <div class="grid-form-2col"><div class="grupo-campo"><label for="garagem-manutencao-km">Odômetro (km)</label><input id="garagem-manutencao-km" type="number" min="0" step="0.1" required></div><div class="grupo-campo"><label for="garagem-manutencao-valor">Valor (R$)</label><input id="garagem-manutencao-valor" type="number" min="0" step="0.01" required></div></div>
+                    <div class="grupo-campo"><label for="garagem-manutencao-data">Data</label><input id="garagem-manutencao-data" type="date" required></div>
+                    <div class="form-acoes"><button type="submit" class="btn-sucesso">Salvar manutenção</button><button type="button" class="btn-secundario escondido" id="garagem-manutencao-cancelar">Cancelar edição</button></div>
+                </form>
+            </dialog>
+            <dialog id="garagem-monitor-modal" class="garagem-modal" aria-labelledby="garagem-monitor-form-titulo">
+                <div class="garagem-modal-head"><span>Monitor de desgaste</span><button type="button" class="garagem-modal-close" data-garagem-modal-close aria-label="Fechar modal">×</button></div>
+                <form id="garagem-monitor-form" class="card-formulario garagem-monitor-form">
+                    <h4 id="garagem-monitor-form-titulo">Adicionar peça para monitorar</h4>
+                    <input type="hidden" id="garagem-monitor-id">
+                    <div class="grupo-campo"><label for="garagem-monitor-nome">Peça / componente</label><input id="garagem-monitor-nome" type="text" placeholder="Ex.: Pneus" required></div>
+                    <div class="grupo-campo"><label for="garagem-monitor-intervalo">Intervalo recomendado (km)</label><input id="garagem-monitor-intervalo" type="number" min="1" step="1" placeholder="Ex.: 10000" required></div>
+                    <div class="form-acoes"><button type="submit" class="btn-sucesso">Salvar monitor</button><button type="button" class="btn-secundario escondido" id="garagem-monitor-cancelar">Cancelar edição</button></div>
+                </form>
+            </dialog>
+            <dialog id="garagem-preventiva-modal" class="garagem-modal" aria-labelledby="garagem-preventiva-titulo">
+                <div class="garagem-modal-head"><span>Cuidados rápidos</span><button type="button" class="garagem-modal-close" data-garagem-modal-close aria-label="Fechar modal">×</button></div>
+                <form id="garagem-preventiva-form" class="card-formulario">
+                    <h3 id="garagem-preventiva-titulo">Manutenções simples / preventivas</h3>
+                    <input type="hidden" id="garagem-preventiva-id">
+                    <div class="grupo-campo"><label for="garagem-preventiva-tipo">Checagem</label><select id="garagem-preventiva-tipo" required><option value="calibragem">Calibragem de pneu</option><option value="oleo_corrente">Óleo de corrente</option><option value="aperto_corrente">Aperto de corrente</option></select></div>
+                    <div id="garagem-preventiva-pneus" class="grid-form-2col escondido"><div class="grupo-campo"><label for="garagem-preventiva-pressao-dianteira">Pressão dianteira (PSI, opcional)</label><input id="garagem-preventiva-pressao-dianteira" type="number" min="0" step="0.1"></div><div class="grupo-campo"><label for="garagem-preventiva-pressao-traseira">Pressão traseira (PSI, opcional)</label><input id="garagem-preventiva-pressao-traseira" type="number" min="0" step="0.1"></div></div>
+                    <div class="grupo-campo"><label for="garagem-preventiva-km">Odômetro (km)</label><input id="garagem-preventiva-km" type="number" min="0" step="0.1" required></div>
+                    <div class="grupo-campo"><label for="garagem-preventiva-data">Data</label><input id="garagem-preventiva-data" type="date" required></div>
+                    <div class="form-acoes"><button type="submit" class="btn-sucesso">Registrar checagem</button><button type="button" class="btn-secundario escondido" id="garagem-preventiva-cancelar">Cancelar edição</button></div>
+                </form>
+            </dialog>
         </section>
 
         <!-- TELA 4: ESTATÍSTICAS -->
