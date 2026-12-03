@@ -849,11 +849,12 @@
                     </select>
                 </div>
                 <div id="lista-quadrinhos" class="leitura-estante-grid"></div>
-                <div id="paginacao-quadrinhos" class="controles-paginacao">
+                <nav id="paginacao-quadrinhos" class="controles-paginacao" aria-label="Paginação da estante">
                     <button type="button" id="btn-pagina-quadrinhos-anterior" class="btn-secundario">Anterior</button>
+                    <span id="paginas-quadrinhos-numeros" class="leitura-pagination-pages" aria-label="Páginas disponíveis"></span>
                     <span id="info-pagina-quadrinhos" class="info-pag">Página 1 de 1</span>
                     <button type="button" id="btn-pagina-quadrinhos-proxima" class="btn-secundario">Próxima</button>
-                </div>
+                </nav>
             </section>
 
             <section id="leitura-panel-agora" class="leitura-panel escondido" role="tabpanel" aria-labelledby="leitura-tab-agora" hidden>
@@ -938,6 +939,11 @@
                     </div>
                 </section>
                 <div class="leitura-graficos">
+                    <article class="container-grafico leitura-chart-card leitura-chart-card-wide">
+                        <h3>Top Personagens &amp; Universos</h3>
+                        <p class="grafico-descricao">Personagens e histórias mais recorrentes na sua coleção. Passe o cursor nas barras para ver as obras relacionadas.</p>
+                        <div class="leitura-chart-wrap"><canvas id="graficoLeituraTopPersonagens" aria-label="Personagens e universos mais frequentes na coleção" role="img"></canvas></div>
+                    </article>
                     <article class="container-grafico leitura-chart-card"><h3>Distribuição por status</h3><div class="leitura-chart-wrap"><canvas id="graficoLeituraStatus" aria-label="Distribuição das obras por status" role="img"></canvas></div></article>
                     <article class="container-grafico leitura-chart-card"><h3>Obras por editora</h3><div class="leitura-chart-wrap"><canvas id="graficoLeituraEditoras" aria-label="Quantidade de obras por editora" role="img"></canvas></div></article>
                     <article class="container-grafico leitura-chart-card"><h3>Páginas por obra (mais longas)</h3><div class="leitura-chart-wrap"><canvas id="graficoLeituraPersonagens" aria-label="Quantidade de páginas nas obras mais longas" role="img"></canvas></div></article>

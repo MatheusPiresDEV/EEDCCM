@@ -1159,6 +1159,8 @@ header {
 }
 
 #paginacao-quadrinhos {
+  flex-direction: row;
+  align-items: center;
   margin-top: 20px;
 }
 
@@ -1166,6 +1168,28 @@ header {
   cursor: not-allowed;
   opacity: 0.45;
 }
+
+.leitura-pagination-pages {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+#paginacao-quadrinhos .leitura-page-number {
+  min-width: 40px;
+  padding: 7px 10px;
+}
+
+#paginacao-quadrinhos .leitura-page-number[aria-current="page"] {
+  border-color: rgba(193,154,91,.58);
+  background: rgba(193,154,91,.2);
+  color: #f3e7d2;
+}
+
+.leitura-page-ellipsis { padding: 0 2px; color: var(--muted); }
+.leitura-chart-card-wide { grid-column: 1 / -1; }
 
 .leitura-estatisticas > h3 {
   margin-bottom: 14px;
