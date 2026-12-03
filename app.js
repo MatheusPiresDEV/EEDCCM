@@ -7992,6 +7992,30 @@ function garagemDataFiltrada(data) {
   return (!mes || partes[1] === mes) && (!ano || partes[0] === ano);
 }
 
+function garagemDataLocalISO(valor) {
+  if (!valor) return null;
+  if (typeof valor === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(valor)) return valor;
+  const data = typeof valor.toDate === 'function' ? valor.toDate() : new Date(valor);
+  if (Number.isNaN(data.getTime())) return null;
+  return `${data.getFullYear()}-${String(data.getMonth() + 1).padStart(2, '0')}-${String(data.getDate()).padStart(2, '0')}`;
+}
+
+function garagemCalcularDistanciaOdometroNoPeriodo(mes, ano) {
+  const dataAtualizacao = garagemDataLocalISO(garagemConfig.odometroAtualizadoEm);
+  if (!mes || !ano || !dataAtualizacao || dataAtualizacao.slice(0, 7) !== `${ano}-${mes}`) return null;
+  const registros = garagemRegistros
+    .map((registro) => ({ data: garagemDataLocalISO(registro.data), km: Number(registro.km) }))
+    .filter((registro) => registro.data && Number.isFinite(registro.km) && registro.km >= 0);
+  const primeiroDoPeriodo = registros
+    .filter((registro) => registro.data.slice(0, 7) === `${ano}-${mes}`)
+    .sort((a, b) => a.data.localeCompare(b.data) || a.km - b.km)[0];
+  const referencia = primeiroDoPeriodo || registros
+    .filter((registro) => registro.data < `${ano}-${mes}-01`)
+    .sort((a, b) => b.data.localeCompare(a.data) || b.km - a.km)[0];
+  if (!referencia) return null;
+  return Math.max(0, Number(garagemConfig.odometro || 0) - referencia.km);
+}
+
 function garagemAtualizarDataOdometro() {
   const atualizadoEm = garagemConfig.odometroAtualizadoEm;
   const texto = garagemElemento('garagem-odo-atualizacao');
@@ -8149,12 +8173,17 @@ function garagemAtualizarIndicadoresBI(combustiveis) {
 
 function garagemRenderizarDashboard() {
   const combustiveis = garagemCombustiveisCalculados();
-  const totalRodadoFiltrado = combustiveis
+  const kmDeAbastecimentosFiltrados = combustiveis
     .filter((item) => garagemDataFiltrada(item.data) && Number.isFinite(item.kmDesdeAnterior) && item.kmDesdeAnterior > 0)
     .reduce((total, item) => total + item.kmDesdeAnterior, 0);
   const gastosFiltrados = garagemRegistros.filter((item) => garagemDataFiltrada(item.data)).reduce((total, item) => total + Number(item.valor || 0), 0);
   const viagensFiltradas = garagemViagens.filter((item) => garagemDataFiltrada(item.data));
   const viagensKm = viagensFiltradas.reduce((total, item) => total + Number(item.distanciaKm || 0), 0);
+  const totalRodadoPeloOdometro = garagemCalcularDistanciaOdometroNoPeriodo(
+    garagemElemento('garagem-filtro-mes').value,
+    garagemElemento('garagem-filtro-ano').value
+  );
+  const totalRodadoFiltrado = totalRodadoPeloOdometro ?? kmDeAbastecimentosFiltrados + viagensKm;
   garagemAtualizarContador('garagem-odo-valor', Number(garagemConfig.odometro || 0), 'km');
   garagemElemento('garagem-odo-input').value = garagemConfig.odometro || '';
   garagemAtualizarDataOdometro();
@@ -8179,9 +8208,13 @@ function garagemRenderizarDashboard() {
   garagemAtualizarPainelCombustivel(garagemConfig.odometro, combustiveis);
   garagemAtualizarIndicadoresBI(combustiveis);
   garagemAtualizarResumoPreventivas();
-  garagemAtualizarContador('garagem-total-rodado', totalRodadoFiltrado + viagensKm, 'km');
+  garagemAtualizarContador('garagem-total-rodado', totalRodadoFiltrado, 'km');
   garagemAtualizarContador('garagem-total-gasto', gastosFiltrados, 'moeda');
-  const datas = [...garagemRegistros, ...garagemViagens].map((item) => item.data).filter(Boolean);
+  const datas = [...garagemRegistros, ...garagemViagens]
+    .map((item) => garagemDataLocalISO(item.data))
+    .filter(Boolean);
+  const dataOdometro = garagemDataLocalISO(garagemConfig.odometroAtualizadoEm);
+  if (dataOdometro) datas.push(dataOdometro);
   const meses = [...new Set(datas.map((data) => data.slice(5, 7)))].sort();
   const anos = [...new Set(datas.map((data) => data.slice(0, 4)))].sort().reverse();
   const selectMes = garagemElemento('garagem-filtro-mes');
