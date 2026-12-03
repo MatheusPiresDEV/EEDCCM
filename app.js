@@ -6,6 +6,7 @@ import {
   getFirestore, collection, addDoc, getDocs, query, where, deleteDoc, doc, updateDoc, getDoc, setDoc, serverTimestamp, arrayUnion, onSnapshot, runTransaction
 } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore.js";
 import { getFunctions, httpsCallable } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-functions.js";
+import { abrirRetrospectivaTeste, sincronizarRetrospectiva } from './retrospectiva.js';
 
 const firebaseConfig = {
   apiKey: "AIzaSyCITjA6Cba4uvfFFa8U7eeZSeq5EaGzZOU",
@@ -2112,11 +2113,57 @@ if (tbodyAdminUsuarios) {
   });
 }
 
+document.querySelectorAll('[data-retrospectiva-teste]').forEach((botao) => {
+  botao.addEventListener('click', async () => {
+    botao.disabled = true;
+    try {
+      await abrirRetrospectivaTeste(botao.dataset.retrospectivaTeste);
+    } catch (erro) {
+      console.error('Falha ao abrir retrospectiva de teste:', erro);
+      mostrarToast(erro.message || 'Não foi possível abrir a retrospectiva de teste.', 'erro');
+    } finally {
+      botao.disabled = false;
+    }
+  });
+});
+
 document.getElementById('btn-logout').addEventListener('click', () => {
   signOut(auth).then(() => bloquearTela());
 });
 
+async function carregarDadosRetrospectiva(uid) {
+  const [albuns, reaudicoes, viagens, registrosGaragem, obras, listasTop5, favoritosBandas] = await Promise.all([
+    getDocs(query(collection(db, 'albuns'), where('userId', '==', uid))),
+    getDocs(query(collection(db, 'historico_reaudicoes'), where('userId', '==', uid))),
+    getDocs(query(collection(db, 'garagem_viagens'), where('userId', '==', uid))),
+    getDocs(query(collection(db, 'garagem_registros'), where('userId', '==', uid))),
+    getDocs(query(collection(db, 'quadrinhos'), where('userId', '==', uid))),
+    getDocs(query(
+      collection(db, 'viagens'),
+      where('categoria', '==', 'top5'),
+      where('userId', '==', uid)
+    )),
+    getDocs(collection(db, 'usuarios', uid, 'favoritos_bandas'))
+  ]);
+  const legado = await getDocs(query(collection(db, 'reaudicoes'), where('userId', '==', uid)))
+    .catch((erro) => {
+      console.warn('Coleção legada indisponível para a retrospectiva.', erro);
+      return null;
+    });
+  const mapear = (snapshot) => snapshot.docs.map((item) => ({ id: item.id, ...item.data() }));
+  return {
+    albuns: mapear(albuns),
+    reaudicoes: [...mapear(reaudicoes), ...(legado ? mapear(legado) : [])],
+    viagens: mapear(viagens),
+    registrosGaragem: mapear(registrosGaragem),
+    obras: mapear(obras),
+    listasTop5: mapear(listasTop5),
+    favoritosBandas: mapear(favoritosBandas)
+  };
+}
+
 onAuthStateChanged(auth, async (user) => {
+  sincronizarRetrospectiva(null, carregarDadosRetrospectiva);
   const lockscreen = document.getElementById('lockscreen');
   tarefasListaAtual = [];
   chaveDiaTarefasRenderizadas = '';
@@ -2180,6 +2227,13 @@ onAuthStateChanged(auth, async (user) => {
     subscribeViagens();
     subscribeObservacoes();
     subscribeReaudicoes();
+    sincronizarRetrospectiva(user.uid, carregarDadosRetrospectiva, (erro) => {
+      console.error('Não foi possível atualizar a retrospectiva:', erro);
+      mostrarToast('Não foi possível carregar os dados da retrospectiva.', 'erro');
+    }).catch((erro) => {
+      console.error('Não foi possível gerar a retrospectiva:', erro);
+      mostrarToast('Não foi possível gerar a retrospectiva.', 'erro');
+    });
     navegarPara('sec-dashboard');
   } else {
     usuarioAtual = null;
@@ -2237,6 +2291,19 @@ function calcularTempoConclusao(criadoEm, concluidoEm) {
 }
 
 // TOP 5
+function classificarTop5Protegido(titulo) {
+  const normalizado = normalizarTexto(titulo);
+  if (normalizado.includes('bandas muda toda hora')) return 'bandas';
+  if (normalizado === 'albuns' || normalizado.includes('musicas a mais volatil') || normalizado.includes('albuns favoritos')) return 'albuns';
+  return '';
+}
+
+function tituloTop5Protegido(tipo, titulo) {
+  return tipo === 'albuns' ? 'Albuns' : titulo;
+}
+
+const top5EmRenomeacao = new Set();
+
 function subscribeTop5() {
   if (!usuarioAtual) return;
 
@@ -2250,7 +2317,19 @@ function subscribeTop5() {
 
   top5Unsubscribe = onSnapshot(q, (snapshot) => {
     const lista = [];
-    snapshot.forEach((item) => lista.push({ id: item.id, ...item.data() }));
+    snapshot.forEach((item) => {
+      const top = { id: item.id, ...item.data() };
+      lista.push(top);
+      if (normalizarTexto(top.titulo).includes('musicas a mais volatil') && !top5EmRenomeacao.has(top.id)) {
+        top5EmRenomeacao.add(top.id);
+        updateDoc(doc(db, 'viagens', top.id), { titulo: 'Albuns', atualizadoEm: serverTimestamp() })
+          .catch((erro) => {
+            top5EmRenomeacao.delete(top.id);
+            console.error('Não foi possível renomear a lista protegida de álbuns:', erro);
+            mostrarToast('Não foi possível atualizar o nome da lista protegida de álbuns.', 'erro');
+          });
+      }
+    });
     top5ListaCompleta = lista;
     aplicarFiltrosTop5();
   });
@@ -2288,16 +2367,19 @@ window.aplicarFiltrosTop5 = function() {
 
   container.innerHTML = lista.map((top) => {
     const itens = Array.isArray(top.itens) ? top.itens : [];
+    const tipoProtegido = classificarTop5Protegido(top.titulo);
+    const titulo = tituloTop5Protegido(tipoProtegido, top.titulo || 'Top 5');
     return `
-      <div class="top5-card">
+      <div class="top5-card${tipoProtegido ? ` top5-card-protegido top5-card-protegido-${tipoProtegido}` : ''}">
         <div class="card-cabecalho">
-          <h3>${top.titulo || 'Top 5'}</h3>
+          <h3>${escaparHtml(titulo)}</h3>
+          ${tipoProtegido ? '<span class="top5-card-protegido-badge">Referência protegida</span>' : ''}
         </div>
         <div class="top5-lista">
           ${itens.map((item, index) => `
             <div class="top5-rank">
               <span>${index + 1}º</span>
-              <span>${item}</span>
+              <span>${escaparHtml(item)}</span>
             </div>
           `).join('')}
         </div>
@@ -2307,8 +2389,8 @@ window.aplicarFiltrosTop5 = function() {
         </div>
         <div class="card-acoes">
           <button type="button" class="btn-secundario" data-top5-historico="${top.id}">Histórico</button>
-          <button type="button" class="btn-alerta" data-top5-editar="${top.id}">Editar</button>
-          <button type="button" class="btn-perigo" data-top5-excluir="${top.id}">Excluir</button>
+          <button type="button" class="btn-alerta" data-top5-editar="${top.id}">${tipoProtegido ? 'Editar itens' : 'Editar'}</button>
+          ${tipoProtegido ? '' : `<button type="button" class="btn-perigo" data-top5-excluir="${top.id}">Excluir</button>`}
         </div>
       </div>
     `;
@@ -2318,6 +2400,8 @@ window.aplicarFiltrosTop5 = function() {
 document.getElementById('btn-novo-top5').addEventListener('click', () => {
   document.getElementById('form-top5').reset();
   document.getElementById('top5-id').value = '';
+  document.getElementById('top5-titulo').readOnly = false;
+  document.getElementById('top5-titulo').title = '';
   controlarFormularioRecolhivel('form-top5', true);
   document.getElementById('top5-titulo').focus();
 });
@@ -2325,6 +2409,8 @@ document.getElementById('btn-novo-top5').addEventListener('click', () => {
 document.getElementById('btn-cancelar-top5').addEventListener('click', () => {
   document.getElementById('form-top5').reset();
   document.getElementById('top5-id').value = '';
+  document.getElementById('top5-titulo').readOnly = false;
+  document.getElementById('top5-titulo').title = '';
   controlarFormularioRecolhivel('form-top5', false);
 });
 
@@ -2334,7 +2420,10 @@ document.getElementById('form-top5').addEventListener('submit', async (e) => {
 
   const usuarioAtivo = obterUsuarioAtivo();
   const id = document.getElementById('top5-id').value;
-  const titulo = document.getElementById('top5-titulo').value.trim();
+  const listaAtual = top5ListaCompleta.find((top) => top.id === id);
+  let titulo = classificarTop5Protegido(listaAtual?.titulo)
+    ? tituloTop5Protegido(classificarTop5Protegido(listaAtual?.titulo), listaAtual.titulo)
+    : document.getElementById('top5-titulo').value.trim();
   const itens = Array.from({ length: 5 }, (_, index) => document.getElementById(`top5-item-${index + 1}`).value.trim());
   const alteracao = {
     titulo,
@@ -2346,11 +2435,17 @@ document.getElementById('form-top5').addEventListener('submit', async (e) => {
   if (!titulo || itens.some(item => !item)) {
     return mostrarToast('Preencha todos os campos do Top 5!', 'erro');
   }
+  if (!id && classificarTop5Protegido(titulo)) {
+    return mostrarToast('Este título é reservado aos cards de referência do sistema.', 'erro');
+  }
 
   try {
     if (id) {
       const docSnap = await getDoc(doc(db, 'viagens', id));
       const antigo = docSnap.data() || {};
+      if (classificarTop5Protegido(antigo.titulo)) {
+        titulo = tituloTop5Protegido(classificarTop5Protegido(antigo.titulo), antigo.titulo);
+      }
       await updateDoc(doc(db, 'viagens', id), {
         titulo,
         itens,
@@ -2379,6 +2474,8 @@ document.getElementById('form-top5').addEventListener('submit', async (e) => {
 
     document.getElementById('form-top5').reset();
     document.getElementById('top5-id').value = '';
+    document.getElementById('top5-titulo').readOnly = false;
+    document.getElementById('top5-titulo').title = '';
     controlarFormularioRecolhivel('form-top5', false);
   } catch (erro) {
     console.error('Erro ao salvar Top 5:', erro);
@@ -2416,16 +2513,25 @@ document.getElementById('lista-top5').addEventListener('click', async (event) =>
     if (!dados) return;
 
     document.getElementById('top5-id').value = editarId;
-    document.getElementById('top5-titulo').value = dados.titulo || '';
+    const campoTitulo = document.getElementById('top5-titulo');
+    const tipoProtegido = classificarTop5Protegido(dados.titulo);
+    campoTitulo.value = tituloTop5Protegido(tipoProtegido, dados.titulo || '');
+    campoTitulo.readOnly = Boolean(tipoProtegido);
+    campoTitulo.title = campoTitulo.readOnly ? 'Título fixo para preservar a conexão com a retrospectiva.' : '';
     Array.from({ length: 5 }, (_, index) => index + 1).forEach((numero) => {
       document.getElementById(`top5-item-${numero}`).value = (dados.itens && dados.itens[numero - 1]) || '';
     });
 
     controlarFormularioRecolhivel('form-top5', true);
-    document.getElementById('top5-titulo').focus();
+    if (!campoTitulo.readOnly) campoTitulo.focus();
   }
 
   if (excluirId) {
+    const alvo = top5ListaCompleta.find((top) => top.id === excluirId);
+    if (classificarTop5Protegido(alvo?.titulo)) {
+      mostrarToast('Este card é protegido e não pode ser excluído.', 'erro');
+      return;
+    }
     if (confirm('Deseja excluir este Top 5?')) {
       await deleteDoc(doc(db, 'viagens', excluirId));
       mostrarToast('Top 5 removido!');

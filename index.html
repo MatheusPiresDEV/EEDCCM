@@ -11,6 +11,7 @@
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="style.css">
+    <link rel="stylesheet" href="retrospectiva.css">
     <!-- Chart.js para os gráficos -->
     <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js"></script>
     <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
@@ -1336,6 +1337,11 @@
             <div class="secao-cabecalho">
                 <h2>Painel de Administração</h2>
                 <span class="badge-saudacao">Acesso restrito</span>
+            </div>
+
+            <div class="retrospectiva-admin-testes" aria-label="Testes da retrospectiva">
+                <button type="button" class="btn-secundario btn-sm" data-retrospectiva-teste="monthly">🧪 Testar Wrapped Mensal</button>
+                <button type="button" class="btn-secundario btn-sm" data-retrospectiva-teste="annual">🏆 Testar Wrapped Anual</button>
             </div>
 
             <div class="admin-dashboard-grid">

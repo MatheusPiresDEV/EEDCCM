@@ -1913,6 +1913,46 @@ header {
   gap: 12px;
 }
 
+.top5-card-protegido-bandas {
+  border-color: rgba(56, 189, 248, .72);
+  background: linear-gradient(145deg, rgba(8, 47, 73, .98), rgba(15, 23, 42, .94) 58%, rgba(13, 69, 75, .9));
+  box-shadow: 0 0 24px rgba(14, 165, 233, .16), inset 0 1px rgba(186, 230, 253, .16);
+}
+
+.top5-card-protegido-albuns {
+  border-color: rgba(251, 191, 36, .72);
+  background: linear-gradient(145deg, rgba(77, 42, 16, .97), rgba(31, 25, 39, .94) 58%, rgba(75, 29, 55, .88));
+  box-shadow: 0 0 24px rgba(245, 158, 11, .16), inset 0 1px rgba(254, 243, 199, .16);
+}
+
+.top5-card-protegido .card-cabecalho {
+  align-items: flex-start;
+  flex-wrap: wrap;
+}
+
+.top5-card-protegido .top5-card-protegido-badge {
+  padding: 4px 8px;
+  border: 1px solid currentColor;
+  border-radius: 999px;
+  color: #bae6fd;
+  font-size: .68rem;
+  font-weight: 800;
+  letter-spacing: .04em;
+  text-transform: uppercase;
+}
+
+.top5-card-protegido-albuns .top5-card-protegido-badge {
+  color: #fde68a;
+}
+
+.top5-card-protegido-bandas .top5-rank span:first-child {
+  color: #7dd3fc;
+}
+
+.top5-card-protegido-albuns .top5-rank span:first-child {
+  color: #fcd34d;
+}
+
 .viagem-card.viagem-feita {
   border-color: rgba(34, 197, 94, 0.35);
 }

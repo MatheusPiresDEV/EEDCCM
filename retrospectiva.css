@@ -1,0 +1,853 @@
+.retrospectiva-trigger {
+  flex: 0 0 auto;
+  width: 38px;
+  height: 38px;
+  margin-left: 12px;
+  padding: 0;
+  border: 1px solid rgba(232, 198, 129, .28);
+  border-radius: 50%;
+  color: #f5d894;
+  background: rgba(179, 132, 61, .12);
+  font-size: 1rem;
+  cursor: pointer;
+  transition: transform .2s ease, background .2s ease, box-shadow .2s ease;
+}
+
+.retrospectiva-trigger:hover {
+  transform: translateY(-2px);
+  background: rgba(179, 132, 61, .24);
+  box-shadow: 0 0 18px rgba(245, 216, 148, .22);
+}
+
+.retrospectiva-admin-testes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0 0 18px;
+}
+
+.retrospectiva-admin-testes button {
+  opacity: .84;
+}
+
+.retrospectiva-admin-testes button:hover {
+  opacity: 1;
+}
+
+.retrospectiva-dialog {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  box-sizing: border-box;
+  width: 100vw;
+  height: 100dvh;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  border: 0;
+  border-radius: 0;
+  color: #fff;
+  background: #101018;
+  box-shadow: 0 30px 100px rgba(0, 0, 0, .66);
+}
+
+.retrospectiva-dialog::backdrop {
+  background: rgba(5, 6, 14, .82);
+  backdrop-filter: blur(12px);
+}
+
+.retrospectiva-shell {
+  position: relative;
+  display: flex;
+  min-height: 100dvh;
+  flex-direction: column;
+  overflow: visible;
+}
+
+.retrospectiva-topbar {
+  position: relative;
+  top: auto;
+  z-index: 2;
+  display: flex;
+  min-height: 58px;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 20px;
+  border-bottom: 1px solid rgba(255, 255, 255, .1);
+  background: rgba(10, 10, 17, .72);
+}
+
+.retrospectiva-topbar strong {
+  overflow: hidden;
+  color: #f5eee4;
+  font: 600 .95rem 'Space Grotesk', sans-serif;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.retrospectiva-fechar {
+  display: grid;
+  width: 36px;
+  height: 36px;
+  flex: 0 0 auto;
+  place-items: center;
+  border: 1px solid rgba(255, 255, 255, .2);
+  border-radius: 50%;
+  color: #fff;
+  background: rgba(255, 255, 255, .08);
+  font-size: 1.35rem;
+  cursor: pointer;
+}
+
+.retrospectiva-apresentacao,
+.retrospectiva-historico {
+  min-height: 0;
+  flex: 1;
+}
+
+.retrospectiva-apresentacao[hidden],
+.retrospectiva-historico[hidden] {
+  display: none;
+}
+
+.retrospectiva-apresentacao {
+  display: flex;
+  flex-direction: column;
+}
+
+.retrospectiva-progresso {
+  z-index: 1;
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 6px;
+  padding: 15px 20px 8px;
+}
+
+.retrospectiva-progresso-segmento {
+  height: 5px;
+  padding: 0;
+  overflow: hidden;
+  border: 0;
+  border-radius: 99px;
+  background: rgba(255, 255, 255, .22);
+  cursor: pointer;
+}
+
+.retrospectiva-progresso-segmento span {
+  display: block;
+  width: 0;
+  height: 100%;
+  border-radius: inherit;
+  background: #fff;
+  transition: width .3s ease;
+}
+
+.retrospectiva-progresso-segmento.is-complete span,
+.retrospectiva-progresso-segmento.is-current span {
+  width: 100%;
+}
+
+.retrospectiva-slide-wrap {
+  position: relative;
+  min-height: 0;
+  flex: 1;
+  overflow-y: auto;
+}
+
+.retrospectiva-slide {
+  position: relative;
+  display: flex;
+  min-height: 100%;
+  height: auto;
+  flex-direction: column;
+  justify-content: center;
+  gap: 18px;
+  padding: clamp(48px, 8vh, 80px) clamp(24px, 5vw, 52px);
+  overflow: visible;
+  isolation: isolate;
+  animation: retrospectiva-entrada .48s cubic-bezier(.2, .8, .2, 1) both;
+}
+
+.retrospectiva-slide::before,
+.retrospectiva-slide::after {
+  position: absolute;
+  z-index: -1;
+  content: '';
+  pointer-events: none;
+}
+
+.retrospectiva-slide::before {
+  inset: -35%;
+  background: linear-gradient(125deg, var(--retro-a), var(--retro-b), var(--retro-c), var(--retro-a));
+  background-size: 300% 300%;
+  animation: retrospectiva-gradiente 16s ease infinite;
+}
+
+.retrospectiva-slide::after {
+  inset: 0;
+  background: radial-gradient(ellipse at 75% 16%, rgba(255, 255, 255, .22), transparent 40%),
+    linear-gradient(180deg, rgba(7, 7, 15, .12), rgba(7, 7, 15, .58));
+}
+
+.retrospectiva-capa {
+  --retro-a: #61286f;
+  --retro-b: #ad6d38;
+  --retro-c: #32276c;
+  min-height: 540px;
+  align-items: flex-start;
+  justify-content: center;
+  padding-left: clamp(28px, 9vw, 94px);
+}
+
+.retrospectiva-musica {
+  --retro-a: #522477;
+  --retro-b: #aa6634;
+  --retro-c: #301858;
+}
+
+.retrospectiva-garagem {
+  --retro-a: #083c70;
+  --retro-b: #087c68;
+  --retro-c: #12285a;
+}
+
+.retrospectiva-estante {
+  --retro-a: #98651d;
+  --retro-b: #087d89;
+  --retro-c: #514183;
+}
+
+.retrospectiva-final {
+  --retro-a: #70419b;
+  --retro-b: #aa702b;
+  --retro-c: #146a72;
+  text-align: center;
+}
+
+.retrospectiva-eyebrow {
+  position: relative;
+  z-index: 1;
+  color: rgba(255, 255, 255, .8);
+  font-size: .78rem;
+  font-weight: 700;
+  letter-spacing: .13em;
+  text-transform: uppercase;
+}
+
+.retrospectiva-slide h2,
+.retrospectiva-historico h2 {
+  position: relative;
+  z-index: 1;
+  max-width: 760px;
+  margin: 0;
+  color: #fff;
+  font: 700 clamp(2rem, 5vw, 3.8rem)/1.04 'Space Grotesk', sans-serif;
+  letter-spacing: -.05em;
+  text-wrap: balance;
+}
+
+.retrospectiva-capa p,
+.retrospectiva-final-periodo {
+  position: relative;
+  z-index: 1;
+  margin: -6px 0 4px;
+  color: rgba(255, 255, 255, .82);
+  font-size: 1.05rem;
+}
+
+.retrospectiva-botao {
+  min-height: 44px;
+  padding: 10px 18px;
+  border: 1px solid rgba(255, 255, 255, .38);
+  border-radius: 999px;
+  color: #fff;
+  background: rgba(255, 255, 255, .1);
+  font-weight: 700;
+  cursor: pointer;
+  transition: transform .2s ease, background .2s ease;
+}
+
+.retrospectiva-botao:hover:not(:disabled) {
+  transform: translateY(-2px);
+  background: rgba(255, 255, 255, .2);
+}
+
+.retrospectiva-botao:disabled {
+  opacity: .46;
+  cursor: default;
+}
+
+.retrospectiva-botao-destaque {
+  min-width: 160px;
+  border-color: rgba(255, 255, 255, .7);
+  color: #20132c;
+  background: #fff;
+}
+
+.retrospectiva-link {
+  position: relative;
+  z-index: 1;
+  padding: 6px 0;
+  border: 0;
+  color: rgba(255, 255, 255, .92);
+  background: none;
+  font-weight: 700;
+  text-decoration: underline;
+  text-underline-offset: 4px;
+  cursor: pointer;
+}
+
+.retrospectiva-metricas {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.retrospectiva-garagem .retrospectiva-metricas,
+.retrospectiva-estante .retrospectiva-metricas {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.retrospectiva-metrica,
+.retrospectiva-destaque,
+.retrospectiva-selo {
+  min-width: 0;
+  padding: 15px;
+  border: 1px solid rgba(255, 255, 255, .21);
+  border-radius: 16px;
+  background: rgba(9, 12, 25, .26);
+  box-shadow: inset 0 1px rgba(255, 255, 255, .08), 0 12px 30px rgba(0, 0, 0, .12);
+  backdrop-filter: blur(10px);
+  animation: retrospectivacard .45s ease both;
+}
+
+.retrospectiva-metrica:nth-child(2),
+.retrospectiva-selo:nth-child(2) { animation-delay: .08s; }
+.retrospectiva-metrica:nth-child(3),
+.retrospectiva-selo:nth-child(3) { animation-delay: .16s; }
+.retrospectiva-metrica:nth-child(4) { animation-delay: .22s; }
+.retrospectiva-metrica:nth-child(5) { animation-delay: .28s; }
+
+.retrospectiva-metrica > span,
+.retrospectiva-destaque > span {
+  display: block;
+  margin-bottom: 7px;
+  color: rgba(255, 255, 255, .76);
+  font-size: .77rem;
+  font-weight: 600;
+}
+
+.retrospectiva-metrica > strong {
+  display: block;
+  overflow-wrap: anywhere;
+  color: #fff;
+  font: 700 clamp(1.45rem, 3vw, 2.15rem)/1.1 'Space Grotesk', sans-serif;
+}
+
+.retrospectiva-metrica strong small {
+  color: rgba(255, 255, 255, .76);
+  font: 600 .8rem 'DM Sans', sans-serif;
+}
+
+.retrospectiva-metrica > small,
+.retrospectiva-destaque > small {
+  display: block;
+  margin-top: 6px;
+  color: rgba(255, 255, 255, .72);
+  font-size: .77rem;
+}
+
+.retrospectiva-destaque {
+  position: relative;
+  z-index: 1;
+}
+
+.retrospectiva-tempo-uso {
+  position: relative;
+  z-index: 1;
+  padding: 20px;
+  border: 1px solid rgba(255, 218, 142, .72);
+  border-radius: 20px;
+  background: linear-gradient(135deg, rgba(76, 43, 97, .88), rgba(91, 61, 25, .78));
+  box-shadow: 0 0 30px rgba(255, 190, 80, .2), inset 0 1px rgba(255, 255, 255, .16);
+}
+
+.retrospectiva-duelo {
+  position: relative;
+  z-index: 1;
+  padding: 18px;
+  border: 1px solid rgba(181, 202, 255, .34);
+  border-radius: 18px;
+  background: rgba(9, 14, 31, .48);
+  box-shadow: inset 0 1px rgba(255, 255, 255, .08);
+}
+
+.retrospectiva-duelo > header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px 16px;
+  margin-bottom: 14px;
+}
+
+.retrospectiva-duelo h3 {
+  margin: 0;
+  color: #fff;
+  font: 700 clamp(1.05rem, 2.8vw, 1.45rem)/1.2 'Space Grotesk', sans-serif;
+}
+
+.retrospectiva-duelo > header p {
+  margin: 0;
+  color: #c9d5ff;
+  font-size: .82rem;
+  font-weight: 700;
+}
+
+.retrospectiva-duelo-colunas {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.retrospectiva-duelo-colunas > div {
+  min-width: 0;
+}
+
+.retrospectiva-duelo h4 {
+  margin: 0 0 8px;
+  color: #f2d89e;
+  font-size: .9rem;
+}
+
+.retrospectiva-duelo ol {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.retrospectiva-duelo li {
+  display: grid;
+  grid-template-columns: 25px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 7px;
+  min-height: 48px;
+  padding: 7px 8px;
+  border: 1px solid rgba(255, 255, 255, .1);
+  border-radius: 10px;
+  background: rgba(255, 255, 255, .045);
+}
+
+.retrospectiva-duelo li > span {
+  color: #f2d89e;
+  font-size: .75rem;
+  font-weight: 800;
+}
+
+.retrospectiva-duelo li > div {
+  display: grid;
+  min-width: 0;
+  gap: 3px;
+}
+
+.retrospectiva-duelo li strong {
+  overflow: hidden;
+  color: #fff;
+  font-size: .8rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.retrospectiva-duelo li small {
+  color: rgba(255, 255, 255, .68);
+  font-size: .68rem;
+}
+
+.retrospectiva-duelo li b {
+  color: rgba(255, 255, 255, .55);
+  font-size: .68rem;
+  white-space: nowrap;
+}
+
+.retrospectiva-duelo li b.is-positive {
+  color: #86efac;
+}
+
+.retrospectiva-duelo li b.is-negative {
+  color: #fca5a5;
+}
+
+.retrospectiva-tempo-uso {
+  max-width: 620px;
+  margin: 18px auto;
+  border-color: rgba(255, 225, 148, .9);
+  background: linear-gradient(130deg, rgba(94, 65, 24, .88), rgba(30, 78, 91, .78));
+}
+
+.retrospectiva-tempo-uso > span {
+  display: block;
+  margin-bottom: 7px;
+  color: rgba(255, 255, 255, .78);
+  font-size: .8rem;
+  font-weight: 700;
+  text-transform: uppercase;
+}
+
+.retrospectiva-tempo-uso > strong {
+  display: block;
+  color: #fff2ca;
+  font: 700 clamp(1.45rem, 4vw, 2.2rem)/1.1 'Space Grotesk', sans-serif;
+}
+
+.retrospectiva-tempo-uso > small {
+  display: block;
+  margin-top: 7px;
+  color: rgba(255, 255, 255, .76);
+}
+
+.retrospectiva-destaque > strong {
+  display: block;
+  overflow-wrap: anywhere;
+  color: #fff;
+  font: 700 clamp(1.1rem, 2.8vw, 1.65rem)/1.15 'Space Grotesk', sans-serif;
+}
+
+.retrospectiva-sem-dado {
+  color: rgba(255, 255, 255, .56);
+}
+
+.retrospectiva-nota-dados {
+  position: relative;
+  z-index: 1;
+  margin: -8px 0 0;
+  color: rgba(255, 255, 255, .74);
+  font-size: .73rem;
+}
+
+.retrospectiva-controles {
+  display: flex;
+  min-height: 66px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 20px 16px;
+  background: #101018;
+}
+
+.retrospectiva-controles .retrospectiva-botao {
+  min-width: 132px;
+}
+
+.retrospectiva-posicao {
+  color: rgba(255, 255, 255, .66);
+  font-size: .8rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.retrospectiva-selos {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  width: min(100%, 720px);
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  align-self: center;
+}
+
+.retrospectiva-selo {
+  display: flex;
+  min-height: 150px;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  text-align: center;
+}
+
+.retrospectiva-selo > span {
+  font-size: 2rem;
+}
+
+.retrospectiva-selo > strong {
+  font: 700 1rem 'Space Grotesk', sans-serif;
+}
+
+.retrospectiva-selo > small {
+  color: rgba(255, 255, 255, .74);
+  font-size: .75rem;
+}
+
+.retrospectiva-final-frase {
+  position: relative;
+  z-index: 1;
+  margin: 0;
+  color: rgba(255, 255, 255, .82);
+}
+
+.retrospectiva-final > .retrospectiva-botao {
+  position: relative;
+  z-index: 1;
+  align-self: center;
+}
+
+.retrospectiva-capa-orbita {
+  position: absolute;
+  z-index: -1;
+  width: min(44vw, 360px);
+  aspect-ratio: 1;
+  border: 1px solid rgba(255, 255, 255, .23);
+  border-radius: 50%;
+  box-shadow: 0 0 90px rgba(255, 226, 161, .14), inset 0 0 70px rgba(255, 255, 255, .08);
+  animation: retrospectiva-orbita 18s linear infinite;
+}
+
+.retrospectiva-orbita-um {
+  top: 8%;
+  right: -5%;
+}
+
+.retrospectiva-orbita-dois {
+  top: 19%;
+  right: 3%;
+  width: min(31vw, 260px);
+  animation-direction: reverse;
+}
+
+.retrospectiva-confetes {
+  position: absolute;
+  z-index: -1;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.retrospectiva-confetes i {
+  position: absolute;
+  top: -12px;
+  left: var(--retro-x);
+  width: 7px;
+  height: 13px;
+  border-radius: 2px;
+  background: hsl(var(--retro-hue), 92%, 70%);
+  opacity: 0;
+  animation: retrospectiva-confete 2.8s var(--retro-delay) ease-in infinite;
+}
+
+.retrospectiva-historico {
+  max-height: min(76dvh, 760px);
+  padding: clamp(22px, 5vw, 42px);
+  overflow-y: auto;
+  background:
+    radial-gradient(ellipse at 15% 5%, rgba(120, 71, 156, .35), transparent 45%),
+    radial-gradient(ellipse at 90% 85%, rgba(163, 120, 52, .22), transparent 44%),
+    #11111b;
+}
+
+.retrospectiva-historico h2 {
+  margin-top: 8px;
+  font-size: clamp(2rem, 5vw, 3rem);
+}
+
+.retrospectiva-historico-intro,
+.retrospectiva-vazio {
+  color: rgba(255, 255, 255, .72);
+}
+
+.retrospectiva-ano {
+  margin-top: 28px;
+}
+
+.retrospectiva-ano h3 {
+  margin: 0 0 10px;
+  color: #f3d9a1;
+  font: 700 1.25rem 'Space Grotesk', sans-serif;
+}
+
+.retrospectiva-ano > div {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+  gap: 10px;
+}
+
+.retrospectiva-historico-card {
+  display: flex;
+  min-height: 104px;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 5px;
+  padding: 14px;
+  border: 1px solid rgba(255, 255, 255, .15);
+  border-radius: 14px;
+  color: #fff;
+  background: linear-gradient(145deg, rgba(99, 55, 131, .32), rgba(23, 24, 39, .84));
+  text-align: left;
+  cursor: pointer;
+  transition: transform .2s ease, border-color .2s ease;
+}
+
+.retrospectiva-historico-card:hover {
+  transform: translateY(-3px);
+  border-color: rgba(247, 215, 153, .6);
+}
+
+.retrospectiva-historico-card.is-annual {
+  background: linear-gradient(145deg, rgba(148, 105, 34, .42), rgba(23, 24, 39, .84));
+}
+
+.retrospectiva-historico-card > span {
+  color: #f3d9a1;
+  font-size: .66rem;
+  font-weight: 800;
+  letter-spacing: .1em;
+}
+
+.retrospectiva-historico-card > strong {
+  font: 700 1.05rem 'Space Grotesk', sans-serif;
+}
+
+.retrospectiva-historico-card > small {
+  color: rgba(255, 255, 255, .68);
+  font-size: .73rem;
+}
+
+@keyframes retrospectiva-gradiente {
+  0%, 100% { background-position: 0% 50%; }
+  50% { background-position: 100% 50%; }
+}
+
+@keyframes retrospectiva-entrada {
+  from { opacity: 0; transform: translateY(14px) scale(.99); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+@keyframes retrospectivacard {
+  from { opacity: 0; transform: translateY(12px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes retrospectiva-orbita {
+  to { transform: rotate(360deg); }
+}
+
+@keyframes retrospectiva-confete {
+  0% { opacity: 0; transform: translateY(-10px) rotate(0); }
+  10% { opacity: .9; }
+  100% { opacity: 0; transform: translateY(580px) rotate(540deg); }
+}
+
+@media (max-width: 640px) {
+  .retrospectiva-trigger {
+    width: 34px;
+    height: 34px;
+    margin: 0 10px;
+  }
+
+  .retrospectiva-dialog {
+    min-height: 100dvh;
+  }
+
+  .retrospectiva-shell {
+    width: 100%;
+    min-height: 100dvh;
+  }
+
+  .retrospectiva-topbar {
+    min-height: 50px;
+    padding: 8px 12px;
+  }
+
+  .retrospectiva-progresso {
+    gap: 4px;
+    padding: 12px 12px 6px;
+  }
+
+  .retrospectiva-slide {
+    min-height: 100%;
+    height: auto;
+    gap: 13px;
+    padding: 48px 16px;
+    overflow: visible;
+  }
+
+  .retrospectiva-capa {
+    min-height: 430px;
+    padding-left: 24px;
+  }
+
+  .retrospectiva-metricas,
+  .retrospectiva-garagem .retrospectiva-metricas,
+  .retrospectiva-estante .retrospectiva-metricas {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+
+  .retrospectiva-metrica,
+  .retrospectiva-destaque {
+    padding: 11px;
+  }
+
+  .retrospectiva-controles {
+    min-height: 60px;
+    gap: 6px;
+    padding: 8px 10px max(12px, env(safe-area-inset-bottom));
+  }
+
+  .retrospectiva-controles .retrospectiva-botao {
+    min-width: 0;
+    padding: 9px 12px;
+    font-size: .82rem;
+  }
+
+  .retrospectiva-selos {
+    grid-template-columns: 1fr;
+    gap: 8px;
+  }
+
+  .retrospectiva-selo {
+    min-height: 86px;
+    flex-direction: row;
+    text-align: left;
+  }
+
+  .retrospectiva-selo > span {
+    flex: 0 0 42px;
+  }
+
+  .retrospectiva-selo > small {
+    margin-left: auto;
+    text-align: right;
+  }
+
+  .retrospectiva-duelo {
+    padding: 14px;
+  }
+
+  .retrospectiva-duelo-colunas {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .retrospectiva-slide::before,
+  .retrospectiva-capa-orbita,
+  .retrospectiva-confetes i,
+  .retrospectiva-slide,
+  .retrospectiva-metrica,
+  .retrospectiva-selo {
+    animation: none !important;
+  }
+
+  .retrospectiva-progresso-segmento span,
+  .retrospectiva-trigger,
+  .retrospectiva-botao,
+  .retrospectiva-historico-card {
+    transition: none;
+  }
+}
